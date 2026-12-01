@@ -560,7 +560,7 @@ async function iniciarSelfie() {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 960 } }, audio: false });
     const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = stream; box.prepend(v); await v.play();
     SELFIE = { stream, v }; const cap = $('selfiecap'); if (cap) cap.textContent = 'Mire a la cámara';
-  } catch (e) { box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara y vuelva a intentar.' : h(errMsg(e))}</span></div>`; }
+  } catch (e) { SELFIE = null; box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara (en Ajustes del teléfono si hace falta) y toque Reintentar.' : h(errMsg(e))}</span><div class="row" style="justify-content:center"><button class="tbtn" data-act="camRetry">Reintentar</button><label class="tbtn primary" for="asfile" style="display:inline-flex;align-items:center">Usar la cámara del teléfono</label></div><input type="file" id="asfile" accept="image/*" capture="user" hidden></div>`; }
 }
 function pararSelfie() { if (!SELFIE) return; SELFIE.stream.getTracks().forEach(t => t.stop()); SELFIE = null; }
 function tomarSelfie() {
@@ -791,7 +791,7 @@ async function iniciarCam() {
       reader.decodeFromVideoElementContinuously(v, res => { if (res) onScan(res.getText()); });
     }
   } catch (e) {
-    box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara en el navegador y vuelva a intentar.' : h(errMsg(e))}</span><span>Puede escribir el código abajo.</span></div>`;
+    box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara en el navegador y vuelva a intentar.' : h(errMsg(e))}</span><span>Puede escribir el código abajo.</span><button class="tbtn" data-act="camRetry">Reintentar</button></div>`;
   }
 }
 function pararCam() { if (!CAM) return; clearTimeout(CAM.timer); try { CAM.reader?.reset(); } catch { } CAM.stream.getTracks().forEach(t => t.stop()); CAM = null; }
@@ -895,14 +895,14 @@ function cintaBox(cd) {
      <div><button class="btn" data-act="cintaOtra">Tomar otra foto y volver a leer</button></div></div>` : ''}
   </div>`;
 }
-async function comprimir(file) {
+async function comprimir(file, max = 2200, calidad = 0.85) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((ok, mal) => { const i = new Image(); i.onload = () => ok(i); i.onerror = mal; i.src = url; });
-    const max = 2200; const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    const dataUrl = c.toDataURL('image/jpeg', 0.85);
+    const dataUrl = c.toDataURL('image/jpeg', calidad);
     return { url: dataUrl, data: dataUrl.split(',')[1], media_type: 'image/jpeg' };
   } finally { URL.revokeObjectURL(url); }
 }
@@ -1197,7 +1197,8 @@ document.addEventListener('click', async ev => {
       case 'asSalir': S.t.as = null; S.t.view = 'home'; break;
       case 'asTecla': { const x = S.t.as; if (x.busy) return; x.err = ''; if (v === 'borrar') x.codigo = x.codigo.slice(0, -1); else if (x.codigo.length < 5) x.codigo += v;
         if (x.codigo.length === 5) { await asBuscar(); return; } break; }
-      case 'asFoto': tomarSelfie(); return;
+      case 'asFoto': if (!SELFIE) { toast('La cámara no está abierta. Toque Reintentar o use la cámara del teléfono.'); return; } tomarSelfie(); return;
+      case 'camRetry': pararSelfie(); pararCam(); render(); return;
       case 'asRepetir': S.t.as.foto = null; break;
       case 'asGuardar': await asGuardar(); return;
       case 'asPer': S.asis.periodo = v; S.asis.rows = null; break;
@@ -1273,6 +1274,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('change', async ev => {
   if (ev.target.id === 'cdagregar') { const pid = +ev.target.value; if (!pid) return; const cd = S.t.cd; (cd.extra ||= []).push(pid);
     cd.i = Math.max(0, ordenCierre().findIndex(p => p.id === pid)); cd.lista = false; cd.buscar = ''; cd.campo = 'quedan'; render(); return; }
+  if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
     const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
     const cd = S.t.cd; cd.fotosLocal ||= [];
@@ -1309,6 +1311,11 @@ document.addEventListener('keydown', ev => {
   if (id === 'envscan') { ev.preventDefault(); document.querySelector('[data-act="envScan"]')?.click(); }
   if (id === 'mancode') document.querySelector('[data-act="manScan"]')?.click();
   if (id === 'newitem') document.querySelector('[data-act="ckAdd"]')?.click();
+});
+document.addEventListener('visibilitychange', () => {
+  if (S.mode !== 'tablet') return;
+  if (document.visibilityState === 'hidden') { pararSelfie(); pararCam(); return; }
+  if ((S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) || (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm)) render();
 });
 setInterval(() => { if (S.mode === 'tablet' && navigator.onLine && S.t.queue.length) flushQueue(); }, 30000);
 
