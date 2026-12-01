@@ -38,6 +38,24 @@ details summary{cursor:pointer;color:var(--muted)}
 .ped input.receta{margin-top:4px;width:100%;max-width:180px;height:28px;font-size:12px;padding:3px 8px}
 .ped tfoot td{background:#FAFBF9}
 
+/* Asistencia */
+.asis-big{min-height:auto;flex-direction:row;align-items:center;gap:18px;padding:20px 24px;margin-bottom:6px}
+.asis-big b{font-size:24px}
+.asis{display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px;max-width:520px;margin:0 auto;width:100%}
+.asis-cod{display:flex;gap:12px;justify-content:center}
+.asis-cod span{width:52px;height:64px;border:2px solid var(--line-strong);border-radius:14px;display:grid;place-items:center;font-size:34px;color:var(--ink)}
+.asis-cod span.on{border-color:var(--ink);background:var(--sunk)}
+.asis-tec{width:100%;max-width:380px}
+.asis-tipo{font-family:var(--f-cond);text-transform:uppercase;letter-spacing:.1em;font-size:18px;padding:8px 18px;border-radius:999px;background:var(--olive-soft);color:var(--olive)}
+.asis-tipo.sal{background:var(--terra-soft);color:var(--terra)}
+.cam.selfie{width:100%;max-width:420px;aspect-ratio:3/4}
+.cam.selfie video{transform:scaleX(-1)}
+.asis-prev{width:100%;max-width:420px;border-radius:22px;transform:scaleX(-1)}
+.hecho .check.sal{background:var(--terra)}
+.asis-mini{width:38px;height:38px;border-radius:50%;object-fit:cover;vertical-align:middle;border:1px solid var(--line)}
+.asis-cel{display:flex;align-items:center;gap:8px}
+.cred{font-family:var(--f-cond);font-size:44px;letter-spacing:.15em;color:var(--ink)}
+
 /* Detalle del cierre */
 .det-kpis{grid-template-columns:repeat(4,minmax(0,1fr))!important}
 .det-kpis .kpi b{font-size:26px}

@@ -51,6 +51,7 @@ const ICON = {
   semana: NI('<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 4v17M16 2v4M8 2v4"/>'),
   productos: NI('<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
   equipo: NI('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.5a5 5 0 0 1 5.5 5"/>'),
+  asistencia: NI('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   salir: NI('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>'),
   scan: NI('<path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>'),
   cierre: NI('<path d="M9 11h6M9 15h4"/><rect x="5" y="3" width="14" height="18" rx="2"/>'),
@@ -58,7 +59,7 @@ const ICON = {
 };
 const NAV = {
   duena: [['General', [['resumen', 'Resumen']]], ['Operación', [['distribucion', 'Distribución'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]],
-  ['Bodega', [['ingreso', 'Ingreso de proveedor'], ['paquetes', 'Armar paquetes']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['equipo', 'Equipo']]]],
+  ['Bodega', [['ingreso', 'Ingreso de proveedor'], ['paquetes', 'Armar paquetes']]], ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['equipo', 'Equipo']]]],
   operaciones: [['Bodega', [['ingreso', 'Ingreso de proveedor'], ['paquetes', 'Armar paquetes']]], ['Operación', [['distribucion', 'Distribución'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]]],
 };
 const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'distribucion', supervision: 'supervision' };
@@ -74,6 +75,7 @@ const S = {
   envios: [], paqBodega: [], stock: {}, bitacora: [], cierres: [], visitas: [], ingresos: [], perfiles: [], personal: [],
   netoPrev: null,
   sem: { lunes: null, suc: 'merliot', modo: 'resumen', rows: null, cargando: false },
+  asis: { periodo: 'hoy', suc: 'todas', rows: null, urls: {}, cargando: false, err: '' },
   ing: { prov: null, qty: {}, cat: 'beb' }, pk: { pid: null, n: 1, last: [] }, env: { suc: 'soho', codes: [], scan: '' },
   planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc' }, pedidos: {}, recetas: {}, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
   login: { user: '', err: '', busy: false },
@@ -163,7 +165,7 @@ async function cargarOficina() {
       const [costos, hist, personal] = await Promise.all([
         q(sb.from('producto_costos').select('*')),
         q(sb.from('costo_historial').select('*').order('cambiado_en', { ascending: false }).limit(200)),
-        q(sb.from('personal_sucursal').select('id,sucursal_id,nombre,activo').order('id')),
+        q(sb.from('personal_sucursal').select('*').order('id')),
       ]);
       S.costos = Object.fromEntries(costos.map(c => [c.producto_id, c.costo == null ? null : +c.costo]));
       S.costLog = {}; hist.forEach(x => { if (!S.costLog[x.producto_id]) S.costLog[x.producto_id] = x; });
@@ -180,6 +182,7 @@ function suscribir() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cierres' }, recargar)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'visitas' }, recargar)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bitacora' }, recargar)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'marcas' }, () => { if (S.view === 'asistencia') { S.asis.rows = null; render(); } })
     .subscribe();
 }
 function recargar() {
@@ -523,16 +526,149 @@ function vProductos() {
     <button class="btn primary" data-act="padd">Agregar</button>
    </div></section>`;
 }
+/* =================== ASISTENCIA =================== */
+/* ---------- Tablet: marcar entrada / salida con código y foto ---------- */
+function nuevaMarca() { return { paso: 'codigo', codigo: '', nombre: '', siguiente: '', err: '', busy: false, foto: null, res: null }; }
+function tAsis() {
+  const a = S.t.as ||= nuevaMarca();
+  const volver = `<button class="back" data-act="asSalir">← Inicio</button>`;
+  if (a.paso === 'codigo') return volver + `<div class="asis"><h1>Marcar entrada o salida</h1><p class="muted" style="font-size:17px;margin:0">Escriba su código personal de 5 números.</p>
+    <div class="asis-cod">${[0, 1, 2, 3, 4].map(i => `<span class="${i < a.codigo.length ? 'on' : ''}">${a.codigo[i] ? '•' : ''}</span>`).join('')}</div>
+    ${a.err ? `<div class="err" style="font-size:16px">${h(a.err)}</div>` : ''}${a.busy ? '<div class="muted">Buscando…</div>' : ''}
+    <div class="teclado asis-tec">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `<button data-act="asTecla" data-v="${d}" ${a.busy ? 'disabled' : ''}>${d}</button>`).join('')}<button data-act="asTecla" data-v="borrar" class="t-sec">Borrar</button><button data-act="asTecla" data-v="0" ${a.busy ? 'disabled' : ''}>0</button><span></span></div></div>`;
+  if (a.paso === 'foto') return volver + `<div class="asis"><h1>${a.nombre ? 'Hola, ' + h(a.nombre.split(' ')[0]) : 'Tome su foto'}</h1>
+    <div class="asis-tipo ${a.siguiente === 'salida' ? 'sal' : ''}">${a.siguiente ? 'Va a marcar su ' + a.siguiente.toUpperCase() : 'Sin internet: se registrará al reconectar'}</div>
+    ${a.foto ? `<img class="asis-prev" src="${a.foto.url}" alt="Su foto">` : `<div class="cam selfie" id="selfie"><div class="cap" id="selfiecap">Iniciando cámara…</div></div>`}
+    ${a.err ? `<div class="err">${h(a.err)}</div>` : ''}
+    <div class="row" style="justify-content:center">${a.foto ? `<button class="tbtn ghost" data-act="asRepetir" ${a.busy ? 'disabled' : ''}>Repetir foto</button><button class="tbtn primary" data-act="asGuardar" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Guardando…' : 'Marcar ' + (a.siguiente || '')}</button>` : `<button class="tbtn primary" data-act="asFoto">Tomar foto</button>`}</div></div>`;
+  const r = a.res || {};
+  return `<div class="hecho"><div class="check ${r.tipo === 'salida' ? 'sal' : ''}">✓</div><h1>${r.tipo === 'salida' ? 'Salida' : r.tipo === 'entrada' ? 'Entrada' : 'Marca'} registrada</h1>
+    <p style="font-size:22px;margin:0"><b>${h(r.nombre || '')}</b> · ${fHora(r.en)}</p>
+    ${r.enCola ? '<p class="muted" style="margin:0">Sin internet: se enviará a la oficina al reconectar.</p>' : ''}
+    <button class="tbtn primary" data-act="asSalir">Listo</button></div>`;
+}
+async function asBuscar() {
+  const a = S.t.as; a.busy = true; a.err = ''; render();
+  try { const r = await q(sb.rpc('asistencia_quien', { p_codigo: a.codigo })); const x = r[0]; a.nombre = x.nombre; a.siguiente = x.siguiente; a.paso = 'foto'; }
+  catch (e) { if (esRed(e)) { a.nombre = ''; a.siguiente = ''; a.paso = 'foto'; } else { a.err = errMsg(e); a.codigo = ''; } }
+  a.busy = false; render();
+}
+let SELFIE = null;
+async function iniciarSelfie() {
+  const box = $('selfie'); if (!box || SELFIE) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 960 } }, audio: false });
+    const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = stream; box.prepend(v); await v.play();
+    SELFIE = { stream, v }; const cap = $('selfiecap'); if (cap) cap.textContent = 'Mire a la cámara';
+  } catch (e) { box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara y vuelva a intentar.' : h(errMsg(e))}</span></div>`; }
+}
+function pararSelfie() { if (!SELFIE) return; SELFIE.stream.getTracks().forEach(t => t.stop()); SELFIE = null; }
+function tomarSelfie() {
+  if (!SELFIE) return; const v = SELFIE.v; const max = 640; const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); const url = c.toDataURL('image/jpeg', 0.75);
+  S.t.as.foto = { url, data: url.split(',')[1], en: new Date().toISOString() }; pararSelfie(); render();
+}
+function b64aBlob(b64) { const bin = atob(b64); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], { type: 'image/jpeg' }); }
+async function subirFotoAsis(item) {
+  if (item.args.p_foto || !item.foto64) return;
+  const path = `${S.perfil.sucursal_id}/${item.args.p_en.slice(0, 10)}/${item.args.p_client}.jpg`;
+  const up = await sb.storage.from('asistencia').upload(path, b64aBlob(item.foto64), { contentType: 'image/jpeg', upsert: false });
+  if (up.error) throw up.error;
+  item.args.p_foto = path; delete item.foto64;
+}
+async function asGuardar() {
+  const a = S.t.as; a.busy = true; a.err = ''; render();
+  const item = { tipo: 'as', rpc: 'marcar_asistencia', nombre: a.nombre, foto64: a.foto.data, args: { p_codigo: a.codigo, p_foto: null, p_client: uuid(), p_en: a.foto.en } };
+  try {
+    await subirFotoAsis(item); const enLinea = { ...item.args, p_en: null };
+    const r = (await q(sb.rpc('marcar_asistencia', enLinea)))[0]; a.res = r;
+  } catch (e) {
+    if (!esRed(e)) { a.busy = false; a.err = 'No se pudo marcar: ' + errMsg(e); render(); return; }
+    encolar(item); S.t.online = false; a.res = { nombre: a.nombre || 'Código ' + a.codigo, tipo: a.siguiente, en: a.foto.en, enCola: true };
+  }
+  a.busy = false; a.paso = 'hecho'; render();
+  clearTimeout(asGuardar.t); asGuardar.t = setTimeout(() => { if (S.t.view === 'asis' && S.t.as?.paso === 'hecho') { S.t.as = null; S.t.view = 'home'; render(); } }, 6000);
+}
+
+/* ---------- Dueña: panel de asistencia ---------- */
+function rangoAsis() {
+  const p = S.asis.periodo; const h0 = hoy();
+  const desde = p === 'hoy' ? h0 : p === 'semana' ? lunesDe(h0) : h0.slice(0, 8) + '01';
+  return { desde, hasta: addDays(h0, 1) };
+}
+async function cargarAsis() {
+  const { desde, hasta } = rangoAsis(); S.asis.cargando = true; render();
+  try {
+    S.asis.rows = await q(sb.from('marcas').select('*').gte('en', desde + 'T00:00:00-06:00').lt('en', hasta + 'T00:00:00-06:00').order('en'));
+    const fotos = S.asis.rows.map(r => r.foto).filter(Boolean);
+    S.asis.urls = {};
+    if (fotos.length) { const { data } = await sb.storage.from('asistencia').createSignedUrls(fotos, 3600); (data || []).forEach(d => { if (d.signedUrl) S.asis.urls[d.path] = d.signedUrl; }); }
+  } catch (e) { S.asis.rows = []; S.asis.err = errMsg(e); }
+  S.asis.cargando = false; render();
+}
+function jornadas(rows) {
+  // agrupa por empleado y día (hora de El Salvador); empareja entrada → salida
+  const out = {};
+  for (const r of rows) {
+    const dia = new Date(r.en).toLocaleDateString('en-CA', { timeZone: 'America/El_Salvador' });
+    const k = r.personal_id + '|' + dia; const j = out[k] ||= { personal_id: r.personal_id, dia, sucursal_id: r.sucursal_id, pares: [], abierta: null };
+    if (r.tipo === 'entrada') { if (j.abierta) j.pares.push({ e: j.abierta, s: null }); j.abierta = r; }
+    else { j.pares.push({ e: j.abierta, s: r }); j.abierta = null; }
+  }
+  return Object.values(out).map(j => { if (j.abierta) j.pares.push({ e: j.abierta, s: null }); j.horas = sum(j.pares.filter(p => p.e && p.s).map(p => (new Date(p.s.en) - new Date(p.e.en)) / 3600000)); j.incompleta = j.pares.some(p => !p.e || !p.s); return j; })
+    .sort((a, b) => b.dia.localeCompare(a.dia) || (a.pares[0]?.e?.en || '').localeCompare(b.pares[0]?.e?.en || ''));
+}
+const fotoMini = (r) => r?.foto && S.asis.urls?.[r.foto] ? `<a href="${S.asis.urls[r.foto]}" target="_blank" rel="noopener"><img class="asis-mini" src="${S.asis.urls[r.foto]}" alt="Foto"></a>` : '';
+const persona = id => S.personal.find(p => p.id === id) || { nombre: 'Empleado ' + id };
+const fmtHoras = x => { const hh = Math.floor(x), mm = Math.round((x - hh) * 60); return `${hh} h ${pad2(mm)} min`; };
+function vAsistencia() {
+  if (!S.asis.rows && !S.asis.cargando) cargarAsis();
+  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || r.sucursal_id === S.asis.suc);
+  const js = jornadas(rows); const hoyJ = jornadas((S.asis.rows || [])).filter(j => j.dia === hoy());
+  const ahora = hoyJ.filter(j => j.abierta);
+  const resumen = {}; js.forEach(j => { const o = resumen[j.personal_id] ||= { dias: new Set(), horas: 0, incompletas: 0 }; o.dias.add(j.dia); o.horas += j.horas; if (j.incompleta) o.incompletas++; });
+  const per = { hoy: 'Hoy', semana: 'Esta semana', mes: 'Este mes' };
+  return head(fechaLarga(), 'Asistencia', 'Entradas y salidas que el personal marca en la tablet de cada sucursal con su código y una foto.') + `
+  <div class="row" style="justify-content:space-between"><div class="seg2">${Object.entries(per).map(([k, l]) => `<button data-act="asPer" data-v="${k}" aria-pressed="${S.asis.periodo === k}">${l}</button>`).join('')}</div>
+   <div class="chips"><button class="chip" data-act="asSuc" data-v="todas" aria-pressed="${S.asis.suc === 'todas'}">Todas</button>${S.suc.map(s => `<button class="chip" data-act="asSuc" data-v="${s.id}" aria-pressed="${S.asis.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div></div>
+  ${S.asis.cargando ? '<div class="note">Cargando…</div>' : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : `
+  <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
+   <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucNombre(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
+  <section class="panel"><div class="panel-h"><h2>Resumen · ${per[S.asis.periodo].toLowerCase()}</h2></div><div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Sucursal</th><th class="r">Días laborados</th><th class="r">Horas</th><th class="r">Sin salida</th></tr></thead><tbody>
+   ${Object.entries(resumen).map(([pid, o]) => { const p = persona(+pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(sucNombre(p.sucursal_id))}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
+  </tbody></table></div></section>
+  <section class="panel"><div class="panel-h"><h2>Marcas</h2><span class="muted small">Toque una foto para verla grande</span></div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
+   ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${h(sucNombre((p.e || p.s).sucursal_id))}</td>
+     <td>${p.e ? `<div class="asis-cel">${fotoMini(p.e)}<span>${fHora(p.e.en)}</span></div>` : '<span class="neg">Sin entrada</span>'}</td>
+     <td>${p.s ? `<div class="asis-cel">${fotoMini(p.s)}<span>${fHora(p.s.en)}</span></div>` : (j.dia === hoy() ? '<span class="pill warn">Trabajando</span>' : '<span class="neg">Sin salida</span>')}</td>
+     <td class="r">${p.e && p.s ? fmtHoras((new Date(p.s.en) - new Date(p.e.en)) / 3600000) : '—'}</td></tr>`).join('')).join('') || '<tr><td colspan="6" class="muted">Sin marcas en este período.</td></tr>'}
+  </tbody></table></div></section>`}`;
+}
+
+/* ---------- Equipo: empleados de sucursal, códigos y PIN ---------- */
 function vEquipo() {
   const perfil = { duena: 'Dueña · ve todo', operaciones: 'Operaciones', sucursal: 'Tablet' };
-  const ofi = S.perfiles.filter(p => p.rol !== 'sucursal').map(p => `<tr><td><b>${h(p.nombre)}</b></td><td>${perfil[p.rol]}${p.enfoque ? ' · ' + h(p.enfoque) : ''}</td><td class="small">${p.rol === 'duena' ? 'Todo: resumen, costos, cierre semanal, plan de distribución, checklist, productos y equipo.' : 'Ingresos, paquetes, distribución, envíos y supervisión. No ve costos ni dinero.'}</td></tr>`).join('');
-  const suc = S.suc.map(s => `<tr><td><b>${S.personal.filter(p => p.sucursal_id === s.id && p.activo).map(p => h(p.nombre)).join(', ') || '—'}</b></td><td>Tablet ${h(s.nombre)}</td><td class="small">Recibir envíos y cierre del día, firmando con su PIN. No ve el inventario esperado.</td></tr>`).join('');
-  return head('Accesos', 'Equipo', 'Ricardo, Rebeca y Chris comparten el perfil de Operaciones para poder cubrirse entre sí. Cada acción queda firmada con el nombre de quien la hizo.') + `
-  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Persona</th><th>Perfil</th><th>Qué puede hacer</th></tr></thead><tbody>${ofi}${suc}</tbody></table></div></section>`;
+  const ofi = S.perfiles.filter(p => p.rol !== 'sucursal').map(p => `<tr><td><b>${h(p.nombre)}</b></td><td>${perfil[p.rol]}${p.enfoque ? ' · ' + h(p.enfoque) : ''}</td><td class="small">${p.rol === 'duena' ? 'Todo: resumen, costos, cierre semanal, asistencia, productos y equipo.' : 'Ingresos, paquetes, distribución, envíos y supervisión. No ve costos ni dinero.'}</td></tr>`).join('');
+  const emp = S.suc.map(s => { const ps = S.personal.filter(p => p.sucursal_id === s.id); return `<tr class="cat-row"><td colspan="5">${h(s.nombre)}</td></tr>` + (ps.map(p => `<tr class="${p.activo ? '' : 'off'}"><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td class="mono" style="font-size:16px">${p.codigo || '—'}</td><td class="small muted">PIN de firma guardado cifrado</td>
+    <td class="r" style="white-space:nowrap"><button class="btn" data-act="empCodigo" data-v="${p.id}">Nuevo código</button> <button class="btn" data-act="empPin" data-v="${p.id}">Nuevo PIN</button> <button class="btn ${p.activo ? 'danger' : ''}" data-act="empActivo" data-v="${p.id}">${p.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin empleados.</td></tr>'); }).join('');
+  return head('Accesos', 'Equipo', 'Usuarios de oficina y empleados de cada sucursal. Cada empleado tiene un código para marcar asistencia y un PIN para firmar recepciones y cierres.') + `
+  <section class="panel"><div class="panel-h"><h2>Oficina</h2></div><div class="tbl-wrap"><table><thead><tr><th>Persona</th><th>Perfil</th><th>Qué puede hacer</th></tr></thead><tbody>${ofi}</tbody></table></div></section>
+  <section class="panel stack"><div class="panel-h" style="margin:0"><h2>Empleados de sucursal</h2><span class="muted small">El código es para marcar entrada y salida. Entrégueselo solo a esa persona.</span></div>
+   <div class="row" style="align-items:flex-end;gap:12px"><div class="field" style="flex:2;min-width:180px"><label for="empnom">Nombre</label><input id="empnom" placeholder="Ej. Ana Pérez"></div>
+    <div class="field" style="flex:1;min-width:140px"><label for="empsuc">Sucursal</label><select id="empsuc">${S.suc.map(s => `<option value="${s.id}">${h(s.nombre)}</option>`).join('')}</select></div>
+    <div class="field" style="flex:1;min-width:140px"><label for="emppue">Puesto (opcional)</label><input id="emppue" placeholder="Ej. Cajera"></div>
+    <button class="btn primary" data-act="empNuevo">Agregar empleado</button></div>
+   <div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Código asistencia</th><th>PIN</th><th></th></tr></thead><tbody>${emp}</tbody></table></div></section>`;
+}
+function mostrarCredenciales(titulo, nombre, codigo, pin) {
+  S.modal = { tipo: 'info', titulo, html: `<p style="margin:0">Entréguele estos datos a <b>${h(nombre)}</b>. ${pin ? 'El PIN no se vuelve a mostrar: anótelo.' : ''}</p>
+    <div class="row" style="gap:24px">${codigo ? `<div><span class="eyebrow">Código de asistencia</span><div class="cred">${codigo}</div></div>` : ''}${pin ? `<div><span class="eyebrow">PIN de firma</span><div class="cred">${pin}</div></div>` : ''}</div>
+    <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="mCancel">Listo</button></div>` }; renderModal();
 }
 
 function office() {
-  const views = { resumen: vResumen, ingreso: vIngreso, paquetes: vPaquetes, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, equipo: vEquipo };
+  const views = { resumen: vResumen, ingreso: vIngreso, paquetes: vPaquetes, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, equipo: vEquipo, asistencia: vAsistencia };
   const groups = NAV[S.perfil.rol];
   const counts = { distribucion: S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 && !envioHoy(s.id)).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1 };
   const label = groups.flatMap(g => g[1]).find(x => x[0] === S.view)?.[1] || ''; const grp = groups.find(g => g[1].some(x => x[0] === S.view))?.[0] || '';
@@ -592,11 +728,12 @@ const tProd = id => S.t.prods.find(p => p.id === id) || S.P[id] || { nombre: 'Pr
 function tHome() {
   const pend = S.t.envios.length; const c = S.t.cerrado || S.t.queue.find(x => x.tipo === 'cd' && x.args.p_fecha === hoy())?.local;
   return `<div><span class="eyebrow">${fechaLarga()}</span><h1>¿Qué va a hacer?</h1></div>
+  <button class="big asis-big" data-act="asIr"><span class="ico">${ICON.asistencia}</span><b>Marcar entrada / salida</b><span class="muted" style="font-size:16px">Con su código personal y una foto.</span></button>
   <div class="big-actions">
    <button class="big" data-act="tview" data-v="recibir"><span class="ico">${ICON.scan}</span><b>Recibir envío</b><span class="muted" style="font-size:16px">Escanee cada paquete que llegó de oficina central.</span>${pend ? `<span class="badge">${pend} por recibir</span>` : ''}</button>
    <button class="big" data-act="${c ? (puedeCorregir() ? 'cdCorregir' : 'nada') : 'tview'}" data-v="cierre" ${c && !puedeCorregir() ? 'disabled' : ''}><span class="ico">${ICON.cierre}</span><b>Cierre del día</b><span class="muted" style="font-size:16px">${c ? 'Ya cerró hoy: ' + h(c.firmado_por) + ' a las ' + fHora(c.cerrado_en) + (puedeCorregir() ? '. Toque para corregir (hasta 15 min después).' : '') : 'Foto de la cinta, contar lo que queda y firmar. 3 pasos.'}</span>${c ? '<span class="badge" style="background:var(--olive)">Hecho</span>' : ''}</button>
   </div>
-  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
+  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
 }
 function tRecibir() {
   return `<button class="back" data-act="tview" data-v="home">← Inicio</button><div class="row" style="justify-content:space-between"><h1>Envíos por recibir</h1><button class="btn" data-act="tReload">Actualizar</button></div>
@@ -790,7 +927,7 @@ async function leerCinta() {
 }
 
 function tablet() {
-  const views = { home: tHome, recibir: tRecibir, scan: tScan, cierre: tCierre, hecho: tHecho };
+  const views = { home: tHome, recibir: tRecibir, scan: tScan, cierre: tCierre, hecho: tHecho, asis: tAsis };
   return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span><span class="proto">Demo</span><div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
   <div class="tab-stage"><div class="device"><div class="t-top"><span class="who">${h(sucNombre(S.perfil?.sucursal_id) || S.perfil?.nombre)}</span><span class="sub">Tablet de sucursal</span><span class="net ${S.t.online ? '' : 'off'}" id="net"></span></div>
   <div class="t-body">${views[S.t.view]()}</div></div>
@@ -800,7 +937,7 @@ function renderNet() { const n = $('net'); if (!n) return; n.className = 'net' +
 
 /* ---------- cola sin internet ---------- */
 function encolar(item) { S.t.queue.push(item); store.set('queue', S.t.queue); }
-async function ejecutar(item) { return q(sb.rpc(item.rpc, item.args)); }
+async function ejecutar(item) { if (item.tipo === 'as') await subirFotoAsis(item); return q(sb.rpc(item.rpc, item.args)); }
 async function flushQueue() {
   if (S.mode !== 'tablet' || S.t.syncing || !S.t.queue.length) return;
   S.t.syncing = true; renderNet(); let enviados = 0;
@@ -908,6 +1045,7 @@ function imprimir(paquetes) {
 /* =================== render =================== */
 function render() {
   if (S.mode !== 'tablet' || S.t.view !== 'scan') pararCam();
+  if (S.mode !== 'tablet' || S.t.view !== 'asis' || S.t.as?.paso !== 'foto' || S.t.as?.foto) pararSelfie();
   const app = $('app');
   if (S.mode === 'boot') app.innerHTML = '<div class="boot">Cargando…</div>';
   else if (S.mode === 'login') { app.innerHTML = vLogin(); if (!S.login.busy) ($('luser').value ? $('lpass') : $('luser')).focus(); }
@@ -915,7 +1053,7 @@ function render() {
   else app.innerHTML = tablet();
   if (window.JsBarcode) document.querySelectorAll('#app svg[data-code]').forEach(s => { try { JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2, background: '#ffffff', lineColor: '#111111' }); } catch { } });
   renderModal();
-  if (S.mode === 'tablet') { renderNet(); if (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) { renderScanParts(); iniciarCam(); } }
+  if (S.mode === 'tablet') { renderNet(); if (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) { renderScanParts(); iniciarCam(); } if (S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) iniciarSelfie(); }
 }
 
 /* =================== acciones =================== */
@@ -1055,6 +1193,23 @@ document.addEventListener('click', async ev => {
         catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
         return; }
       case 'nada': return;
+      case 'asIr': S.t.as = nuevaMarca(); S.t.view = 'asis'; break;
+      case 'asSalir': S.t.as = null; S.t.view = 'home'; break;
+      case 'asTecla': { const x = S.t.as; if (x.busy) return; x.err = ''; if (v === 'borrar') x.codigo = x.codigo.slice(0, -1); else if (x.codigo.length < 5) x.codigo += v;
+        if (x.codigo.length === 5) { await asBuscar(); return; } break; }
+      case 'asFoto': tomarSelfie(); return;
+      case 'asRepetir': S.t.as.foto = null; break;
+      case 'asGuardar': await asGuardar(); return;
+      case 'asPer': S.asis.periodo = v; S.asis.rows = null; break;
+      case 'asSuc': S.asis.suc = v; break;
+      case 'empNuevo': { const nom = $('empnom')?.value || '', suc = $('empsuc')?.value, pue = $('emppue')?.value || '';
+        if (!nom.trim()) { toast('Escriba el nombre del empleado.'); return; }
+        const r = (await q(sb.rpc('crear_empleado', { p_nombre: nom, p_sucursal: suc, p_puesto: pue })))[0]; await cargarOficina(); mostrarCredenciales('Empleado agregado', nom, r.codigo, r.pin); return; }
+      case 'empCodigo': { const p = S.personal.find(x => x.id === +v); confirmar('Nuevo código para ' + p.nombre, 'El código anterior deja de funcionar. Úselo si lo olvidó o si otra persona lo conoce.', 'Generar código', async () => {
+          const c = await q(sb.rpc('regenerar_codigo', { p_id: +v })); await cargarOficina(); setTimeout(() => mostrarCredenciales('Nuevo código', p.nombre, c, null), 0); }); return; }
+      case 'empPin': { const p = S.personal.find(x => x.id === +v); confirmar('Nuevo PIN para ' + p.nombre, 'El PIN anterior deja de funcionar para firmar recepciones y cierres.', 'Generar PIN', async () => {
+          const c = await q(sb.rpc('regenerar_pin', { p_id: +v })); setTimeout(() => mostrarCredenciales('Nuevo PIN', p.nombre, null, c), 0); }); return; }
+      case 'empActivo': { const p = S.personal.find(x => x.id === +v); await q(sb.from('personal_sucursal').update({ activo: !p.activo }).eq('id', p.id)); toast(p.activo ? h(p.nombre) + ' dado de baja: ya no puede marcar ni firmar.' : h(p.nombre) + ' reactivado.'); await cargarOficina(); return; }
       case 'cdPaso': S.t.cd.paso = +v; S.t.cd.buscar = ''; S.t.cd.lista = false; S.t.cd.campo = 'quedan'; window.scrollTo(0, 0); break;
       case 'cdLista': S.t.cd.lista = !S.t.cd.lista; S.t.cd.buscar = ''; break;
       case 'cdIr': { const cd = S.t.cd; cd.i = Math.max(0, ordenCierre().findIndex(p => p.id === +v)); cd.paso = 2; cd.lista = false; cd.buscar = ''; cd.campo = 'quedan'; window.scrollTo(0, 0); break; }
