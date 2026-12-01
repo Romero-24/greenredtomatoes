@@ -1312,6 +1312,20 @@ document.addEventListener('keydown', ev => {
   if (id === 'mancode') document.querySelector('[data-act="manScan"]')?.click();
   if (id === 'newitem') document.querySelector('[data-act="ckAdd"]')?.click();
 });
+/* ---------- Aviso de versión nueva ---------- */
+const MI_VERSION = new URL(import.meta.url).searchParams.get('v');
+let avisoVersion = false;
+async function revisarVersion() {
+  if (avisoVersion || !MI_VERSION) return;
+  try {
+    const html = await (await fetch('./index.html?nc=' + Date.now(), { cache: 'no-store' })).text();
+    const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
+    if (v && v !== MI_VERSION) { avisoVersion = true; const b = document.createElement('div'); b.className = 'nueva-version'; b.innerHTML = 'Hay una versión nueva de la app <button class="btn primary" id="btnactualizar">Actualizar</button>'; document.body.appendChild(b); document.getElementById('btnactualizar').onclick = () => location.replace(location.pathname + '?v=' + v); }
+  } catch { }
+}
+setInterval(revisarVersion, 5 * 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revisarVersion(); });
+setTimeout(revisarVersion, 15000);
 document.addEventListener('visibilitychange', () => {
   if (S.mode !== 'tablet') return;
   if (document.visibilityState === 'hidden') { pararSelfie(); pararCam(); return; }
