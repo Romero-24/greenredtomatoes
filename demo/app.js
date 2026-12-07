@@ -404,10 +404,8 @@ const R = (s, pid) => S.exist[s]?.[pid] ?? 0;
 const selFecha = (key, F) => `<div class="row fecha-sel"><div class="seg2">${[[hoy(), 'Hoy'], [manana(), 'Mañana']].map(([f, l]) => `<button data-act="setFecha" data-k="${key}" data-v="${f}" aria-pressed="${F === f}">${l}</button>`).join('')}</div><input type="date" class="fecha-in" data-fecha="${key}" value="${F}" aria-label="Elegir otra fecha"><b class="fecha-txt">${DAYN[diaSemana(F)]} ${new Date(F + 'T12:00:00').getDate()} ${MESES[new Date(F + 'T12:00:00').getMonth()]}</b></div>`;
 const envioDe = (s, f) => S.envios.find(e => e.sucursal_id === s && e.fecha === f && (e.origen === 'pedido' || e.origen === 'plan'));
 function vDistrib() {
-  const tab = S.dist.tab === 'plan' ? 'plan' : 'pedido';
-  const tabs = `<div class="seg2" role="tablist" aria-label="Distribución">${[['pedido', 'Distribución por día'], ['plan', 'Lo de siempre']].map(([k, l]) => `<button role="tab" data-act="dtab" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
-  const body = tab === 'pedido' ? vPedido() : vPlan();
-  return head('Operación', 'Distribución', 'Decida cuánto mandarle a cada sucursal, una por una. Al terminar cada sucursal toque <b>Listo, mandar a armar</b>: así bodega sabe que ya puede prepararla. Se puede programar para otro día.', tabs) + body;
+  const body = vPedido();
+  return head('Operación', 'Distribución', 'Decida cuánto mandarle a cada sucursal, una por una. Al terminar cada sucursal toque <b>Listo, mandar a armar</b>: así bodega sabe que ya puede prepararla. Se puede programar para otro día.') + body;
 }
 const listoDe = (f, s) => S.listos[f]?.[s];
 // Estado de una sucursal en la distribución de un día
@@ -442,7 +440,7 @@ function vPedido() {
   const pills = { armado: 'ok', listo: 'ok', borrador: 'warn', vacio: 'neutral' };
   const controles = `<div class="row" style="justify-content:space-between">
     ${selFecha('dist.fecha', F)}
-    <div class="row"><button class="btn" data-act="llenarBase" title="Llena lo que esté vacío con lo que cada sucursal recibe normalmente ese día">Usar lo de siempre del ${DAYN[diaSemana(F)].toLowerCase()}</button><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
+    <div class="row"><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
    </div>
    ${pasado ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}`;
   const filtros = `<div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
