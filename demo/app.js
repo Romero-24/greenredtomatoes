@@ -576,11 +576,34 @@ function vEnvios() {
   </tbody></table></div></section>`;
 }
 const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+const ICON_WA = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>';
+// Imagen del QR (con código y sucursal) para mandarla al repartidor por WhatsApp. No lleva cantidades.
+async function compartirQR(id) {
+  const e = S.envios.find(x => x.id === +id); if (!e) return;
+  const qc = document.querySelector('#qrimg canvas'); if (!qc) { toast('Espere a que aparezca el QR.'); return; }
+  const suc = sucNombre(e.sucursal_id); const F = e.fecha ? fFecha(e.fecha) : '';
+  const W = 600, H = 760, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H); x.imageSmoothingEnabled = false; x.drawImage(qc, 80, 50, 440, 440);
+  x.textAlign = 'center'; x.fillStyle = '#1d3326'; x.font = 'bold 64px monospace'; x.fillText(e.codigo, W / 2, 580);
+  x.fillStyle = '#222222'; x.font = '34px sans-serif'; x.fillText('Para ' + suc + (F ? ' · ' + F : ''), W / 2, 640);
+  x.fillStyle = '#666666'; x.font = '24px sans-serif'; x.fillText('Muéstrelo en la tablet de la sucursal al llegar', W / 2, 700);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  const texto = `Envío ${e.codigo} para ${suc}${F ? ' (' + F + ')' : ''}. Al llegar, muestre este QR en la tablet de la sucursal. Si no lo lee, que escriban el código ${e.codigo}.`;
+  const file = new File([blob], e.codigo + '.png', { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], text: texto }); return; } catch (err) { if (err?.name === 'AbortError') return; }
+  }
+  // Si el equipo no permite compartir la imagen: se descarga y se abre WhatsApp con el mensaje
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank', 'noopener');
+  toast('Se descargó la imagen del QR. En el chat de WhatsApp que se abrió, elija al repartidor y adjunte la imagen.');
+}
 async function mostrarQR(id) {
   const e = S.envios.find(x => x.id === +id); if (!e) return;
   S.modal = { tipo: 'info', titulo: 'Envío ' + e.codigo, html: `<div class="qr-box"><div id="qrimg" class="qr-img" aria-label="Código QR del envío ${h(e.codigo)}"><span class="muted">Generando QR…</span></div>
     <div class="qr-cod mono">${h(e.codigo)}</div><p style="margin:0">Para <b>${h(sucNombre(e.sucursal_id))}</b> · ${itemsEnvio(e).length} productos</p>
-    <p class="muted small" style="margin:0">En la tablet: <b>Recibir envío → Escanear QR</b>. Si la cámara no lee, que escriban el código.</p></div>` };
+    <button class="btn primary wa-btn" data-act="qrWa" data-v="${e.id}">${ICON_WA} Enviar al repartidor por WhatsApp</button>
+    <p class="muted small" style="margin:0">El repartidor lo muestra en su celular al llegar. En la tablet: <b>Recibir envío → Escanear QR</b>. Si la cámara no lee, que escriban el código.</p></div>` };
   renderModal();
   try { await cargarScript(QR_LIB); const box = $('qrimg'); if (!box) return; box.innerHTML = '';
     new window.QRCode(box, { text: e.codigo, width: 260, height: 260, colorDark: '#000000', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M }); }
@@ -1529,6 +1552,7 @@ document.addEventListener('click', async ev => {
       case 'salirEnv': { const e = S.envios.find(x => x.id === +v); confirmar('Sale ' + e.codigo, `El envío sale de bodega hacia <b>${h(sucNombre(e.sucursal_id))}</b> a nombre de ${h(S.perfil.nombre)}. Desde ahora la sucursal lo puede recibir.`, 'Salió', async () => {
         await rpc('salir_envio', { p_envio: e.id }); toast(h(e.codigo) + ' en camino. Al llegar, muestre el QR a la sucursal.'); await cargarOficina(); }); return; }
       case 'qrEnv': await mostrarQR(+v); return;
+      case 'qrWa': await compartirQR(+v); return;
       case 'dEntr': { const e = S.envios.find(x => x.id === +v); confirmar('Marcar entregado', `${e.codigo} quedó en ${h(sucNombre(e.sucursal_id))}. Después la sucursal debe escanear los paquetes.`, 'Entregado', async () => {
         await rpc('marcar_entregado', { p_envio: +v }); toast('Entrega registrada.'); await cargarOficina(); }); return; }
       case 'pday': { const s = b.dataset.s, d = +v; const on = S.plan[s].days.includes(d);
