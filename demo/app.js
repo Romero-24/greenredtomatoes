@@ -465,7 +465,7 @@ function vPedido() {
   } else {
     const su = S.dist.suc; const [st, stT] = estadoDist(F, su); const e = envioDe(su, F); const L = listoDe(F, su); const b = bloq(su);
     const rows = prods.map(p => { const v = S.pedidos[F]?.[su]?.[p.id]; const r = R(su, p.id);
-      return `<tr class="${v ? 'oc-en' : ''}"><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r"><input class="ped-in" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
+      return `<tr><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r"><input class="ped-in" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
     const accion = e ? `<span class="muted small">Ya se armó (<span class="mono">${h(e.codigo)}</span>). Para cambiarlo hay que anular el envío en Envíos.</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>`
       : L && S.listaOk ? `<span class="muted small">✓ Lista para armar${L.listo_por ? ' · la marcó ' + h(L.listo_por) : ''}. Bodega ya la puede preparar.</span>${pasado ? '' : `<button class="btn" data-act="dEditar" data-v="${su}">Volver a editar</button>`}`
       : pasado ? '' : `<span class="muted small">Se guarda solo mientras escribe. Cuando termine esta sucursal:</span><button class="btn primary" data-act="dListo" data-v="${su}" ${pedidoUnidades(F, su) > 0 ? '' : 'disabled'}>Listo, mandar a armar</button>`;
@@ -542,7 +542,7 @@ async function guardarPedido(s, pid, n) {
 }
 function refrescarTotalesPedido(s, pid) {
   const F = S.dist.fecha; const v = S.pedidos[F]?.[s]?.[pid] || 0;
-  const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? (tt.dataset.solo ? '' : '= ') + (R(s, pid) + v) : ''; if (tt?.dataset.solo) tt.closest('tr')?.classList.toggle('oc-en', !!v);
+  const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? (tt.dataset.solo ? '' : '= ') + (R(s, pid) + v) : '';
   const tr = $(`tr-${pid}`); if (tr) tr.textContent = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)) || '';
   const tc = $(`tc-${s}`); if (tc) tc.textContent = pedidoUnidades(F, s) || ''; const bl = document.querySelector(`[data-act="dListo"][data-v="${s}"]`); if (bl) bl.disabled = !(pedidoUnidades(F, s) > 0);
 }
