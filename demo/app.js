@@ -56,17 +56,27 @@ const ICON = {
   scan: NI('<path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>'),
   cierre: NI('<path d="M9 11h6M9 15h4"/><rect x="5" y="3" width="14" height="18" rx="2"/>'),
   box: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
+  metricas: NI('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
+  compras: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
+  armado: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="m8.5 15.5 2 2 4-4"/>'),
+  qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
 const NAV = {
-  duena: [['General', [['resumen', 'Resumen']]], ['Operación', [['distribucion', 'Distribución'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]],
-  ['Bodega', [['ingreso', 'Ingreso de proveedor'], ['paquetes', 'Armar paquetes']]], ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['equipo', 'Equipo']]]],
-  operaciones: [['Bodega', [['ingreso', 'Ingreso de proveedor'], ['paquetes', 'Armar paquetes']]], ['Operación', [['distribucion', 'Distribución'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]]],
+  duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega']]],
+  ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]],
+  ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['equipo', 'Equipo']]]],
+  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]]],
 };
-const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'distribucion', supervision: 'supervision' };
+const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'armado', supervision: 'supervision' };
 const ST = {
-  en_camino: '<span class="pill warn">En camino</span>', entregado: '<span class="pill warn">Entregado, sin escanear</span>',
-  recibido: '<span class="pill ok">Recibido completo</span>', con_diferencia: '<span class="pill bad">Recibido con faltante</span>',
+  armado: '<span class="pill neutral">Armado, en bodega</span>',
+  en_camino: '<span class="pill warn">En camino</span>', entregado: '<span class="pill warn">Entregado, sin recibir</span>',
+  recibido: '<span class="pill ok">Recibido completo</span>', con_diferencia: '<span class="pill bad">Recibido con diferencia</span>',
 };
+const ST_OC = { pedida: '<span class="pill neutral">Pedido</span>', parcial: '<span class="pill warn">Llegó una parte</span>', recibida: '<span class="pill ok">Recibido</span>', cancelada: '<span class="pill neutral" style="opacity:.6">Cancelado</span>' };
+// Colores fijos por sucursal (paleta categórica validada; el color sigue a la sucursal, no a su posición en un ranking)
+const PAL = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'];
+const colorSuc = id => PAL[Math.max(0, S.suc.findIndex(s => s.id === id)) % PAL.length];
 
 /* =================== estado =================== */
 const S = {
@@ -77,6 +87,9 @@ const S = {
   sem: { lunes: null, suc: 'merliot', modo: 'resumen', rows: null, cargando: false },
   asis: { periodo: 'hoy', suc: 'todas', rows: null, urls: {}, cargando: false, err: '' },
   ing: { prov: null, qty: {}, cat: 'beb' }, pk: { pid: null, n: 1, last: [] }, env: { suc: 'soho', codes: [], scan: '' },
+  compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, cat: 'beb', buscar: '' }, ocAbierta: null,
+  arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
+  met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
   planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc' }, pedidos: {}, recetas: {}, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
   login: { user: '', err: '', busy: false },
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
@@ -102,7 +115,7 @@ async function entrar(userId) {
   S.perfil = perfil;
   if (perfil.rol === 'sucursal') { S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); return; }
   S.mode = 'office'; S.view = perfil.rol === 'duena' ? 'resumen' : (VIEW_INICIAL[perfil.enfoque] || 'ingreso');
-  S.dist.tab = perfil.rol === 'duena' ? 'pedido' : 'despacho';
+  S.dist.tab = 'pedido';
   render(); await cargarOficina(); suscribir();
 }
 async function salir() { pararCam(); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
@@ -136,13 +149,14 @@ async function cargarOficina() {
     const [provs, dias, items, envios, bodega, stock, bit, cierres, visitas, ingresos, perfiles] = await Promise.all([
       q(sb.from('proveedores').select('*').order('id')),
       q(sb.from('plan_dias').select('*')), q(sb.from('plan_items').select('*')),
-      q(sb.from('envios').select('*, paquetes(codigo,producto_id,unidades,estado,indice,de_total,creado_en)').gte('fecha', desde).order('id', { ascending: false })),
+      q(sb.from('envios').select('*, paquetes(codigo,producto_id,unidades,estado,indice,de_total,creado_en), envio_items(producto_id,cantidad,recibido)').gte('fecha', desde).order('id', { ascending: false }))
+        .catch(() => q(sb.from('envios').select('*, paquetes(codigo,producto_id,unidades,estado,indice,de_total,creado_en)').gte('fecha', desde).order('id', { ascending: false })).then(r => r.map(e => ({ ...e, envio_items: [] })))),
       q(sb.from('paquetes').select('codigo,producto_id,unidades,indice,de_total,creado_en,creado_por').eq('estado', 'bodega').order('codigo')),
       q(sb.from('v_stock_bodega').select('*')),
       q(sb.from('bitacora').select('*').order('en', { ascending: false }).limit(40)),
       q(sb.from('cierres').select('*').gte('fecha', addDays(hoy(), -3)).order('fecha', { ascending: false })),
       q(sb.from('visitas').select('*, visita_respuestas(*), visita_conteos(*)').gte('fecha', addDays(hoy(), -35)).order('fecha', { ascending: false })),
-      q(sb.from('ingresos').select('id,cerrado_en,cerrado_por,proveedores(nombre),ingreso_items(unidades)').order('id', { ascending: false }).limit(10)),
+      q(sb.from('ingresos').select('*,proveedores(nombre),ingreso_items(unidades)').order('id', { ascending: false }).limit(10)),
       q(sb.from('perfiles').select('nombre,rol,enfoque,sucursal_id')),
     ]);
     S.provs = provs; if (!S.ing.prov) S.ing.prov = provs[0]?.id;
@@ -150,17 +164,19 @@ async function cargarOficina() {
     S.envios = envios; S.paqBodega = bodega; S.stock = Object.fromEntries(stock.map(r => [r.producto_id, r]));
     S.bitacora = bit; S.cierres = cierres; S.visitas = visitas; S.ingresos = ingresos; S.perfiles = perfiles;
     if (!S.pk.pid) S.pk.pid = activos()[0]?.id;
-    if (!S.dist.fecha) S.dist.fecha = hoy();
+    if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = hoy(); if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
-    const [peds, recs, exis] = await Promise.all([
-      opc(sb.from('pedidos_dia').select('*').in('fecha', [hoy(), manana()])),
-      opc(sb.from('recetas_dia').select('*').in('fecha', [hoy(), manana()])),
+    const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha])];
+    const [pedsF, exis, compras] = await Promise.all([
+      Promise.all(fechas.map(f => leerPedidos(f))),
       opc(sb.rpc('existencias')),
+      opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
     ]);
-    S.pedidos = {}; (peds || []).forEach(r => { pedidoDe(r.fecha, r.sucursal_id)[r.producto_id] = r.unidades; });
-    S.recetas = {}; (recs || []).forEach(r => { (S.recetas[r.fecha] ||= {})[r.producto_id] = r.receta; });
+    S.pedidos = {}; S.recetas = {}; S.pedCargados = {};
+    pedsF.forEach((r, i) => { if (r) guardarPedidosLeidos(fechas[i], r); });
     S.exist = {}; S.ultCierre = {}; (exis || []).forEach(r => { (S.exist[r.sucursal_id] ||= {})[r.producto_id] = r.cantidad; if (r.ultimo_cierre) S.ultCierre[r.sucursal_id] = r.ultimo_cierre; });
-    S.dist.disponible = !!peds;
+    S.dist.disponible = !!pedsF[0];
+    S.compras = compras || []; S.comprasOk = !!compras;
     if (isOwner()) {
       const [costos, hist, personal] = await Promise.all([
         q(sb.from('producto_costos').select('*')),
@@ -174,6 +190,22 @@ async function cargarOficina() {
     }
     render();
   } catch (e) { toast('No se pudieron cargar los datos: ' + h(errMsg(e))); console.error(e); }
+}
+// Pedidos del día por fecha (una consulta por fecha para no chocar con el límite de 1000 filas)
+async function leerPedidos(f) {
+  const [p, r] = await Promise.all([sb.from('pedidos_dia').select('*').eq('fecha', f), sb.from('recetas_dia').select('*').eq('fecha', f)]);
+  if (p.error) return null; return { peds: p.data, recs: r.data || [] };
+}
+function guardarPedidosLeidos(f, r) {
+  S.pedidos[f] = {}; S.recetas[f] = {};
+  r.peds.forEach(x => { pedidoDe(f, x.sucursal_id)[x.producto_id] = x.unidades; });
+  r.recs.forEach(x => { S.recetas[f][x.producto_id] = x.receta; });
+  S.pedCargados[f] = true;
+}
+const pedLeyendo = new Set();
+async function asegurarPedidos(f) {
+  if (S.pedCargados[f] || pedLeyendo.has(f)) return; pedLeyendo.add(f);
+  try { const r = await leerPedidos(f); if (r) { guardarPedidosLeidos(f, r); render(); } } finally { pedLeyendo.delete(f); }
 }
 let recargaT = null;
 function suscribir() {
@@ -235,13 +267,14 @@ const visitOk = v => v.visita_respuestas.filter(r => r.ok).length;
 /* =================== vistas de oficina =================== */
 function vResumen() {
   const hoyS = S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 || envioHoy(s.id));
-  const entregados = hoyS.filter(s => { const e = envioHoy(s.id); return e && e.estado !== 'en_camino'; }).length;
+  const entregados = hoyS.filter(s => { const e = envioHoy(s.id); return e && !['armado', 'en_camino'].includes(e.estado); }).length;
+  const porSalir = S.envios.filter(e => e.estado === 'armado' && e.fecha <= hoy()).length;
   const cierresHoy = S.cierres.filter(c => c.fecha === hoy());
   const tot = S.netoPrev ? Object.values(S.netoPrev).reduce((a, o) => ({ f: a.f + o.f, s: a.s + o.s }), { f: 0, s: 0 }) : null;
   const rows = S.suc.map(s => {
     const c = cierresHoy.find(x => x.sucursal_id === s.id); const ult = S.cierres.find(x => x.sucursal_id === s.id);
     const e = envioHoy(s.id); const lv = ultimaVisita(s.id); const n = S.netoPrev?.[s.id]; const neto = n ? n.f + n.s : null;
-    const env = e ? ST[e.estado] : pedidoUnidades(hoy(), s.id) > 0 ? '<span class="pill neutral">Por despachar</span>' : '<span class="muted">Sin pedido hoy</span>';
+    const env = e ? ST[e.estado] : pedidoUnidades(hoy(), s.id) > 0 ? '<span class="pill neutral">Por armar</span>' : '<span class="muted">Sin pedido hoy</span>';
     const vis = lv ? `${diasDesde(lv.fecha) === 0 ? 'Hoy' : diasDesde(lv.fecha) === 1 ? 'Ayer' : 'Hace ' + diasDesde(lv.fecha) + ' días'} <span class="muted small">· ${visitOk(lv)}/${lv.visita_respuestas.length}</span>` : '<span class="muted">—</span>';
     const verUlt = ult ? `<button class="linkbtn" data-act="verCierre" data-v="${ult.id}">${c ? 'Ver cierre' : 'Último: ' + fCuando(ult.cerrado_en)}${ult.foto_cinta ? ' · 📷' : ''}</button>` : '';
     return `<tr><td><b>${h(s.nombre)}</b></td><td>${c ? `<span class="pill ok">${h(c.firmado_por)} · ${fHora(c.cerrado_en)}</span><br>${verUlt}` : `<span class="pill neutral">Pendiente</span>${ult ? `<br>${verUlt}` : ''}`}</td><td>${env}</td><td>${vis}</td><td class="r ${neto < -5 ? 'neg' : neto > 0 ? 'pos' : ''}">${neto == null ? '<span class="muted">…</span>' : moneyS(neto)}</td></tr>`;
@@ -249,7 +282,7 @@ function vResumen() {
   return head(fechaLarga(), 'Resumen de operación', 'Estado de las 7 sucursales, la distribución de hoy, las visitas de supervisión y las diferencias de inventario. Se actualiza solo.') + `
   <div class="kpis">
    <div class="kpi"><span class="muted">Distribución de hoy</span><b class="num">${entregados} / ${hoyS.length}</b><span class="muted">sucursales entregadas</span></div>
-   <div class="kpi"><span class="muted">Paquetes en bodega</span><b class="num">${S.paqBodega.length}</b><span class="muted">con etiqueta</span></div>
+   <div class="kpi"><span class="muted">Envíos por salir</span><b class="num">${porSalir}</b><span class="muted">armados en bodega</span></div>
    <div class="kpi"><span class="muted">Cierres de hoy</span><b class="num">${cierresHoy.length} / ${S.suc.length}</b><span class="muted">${S.suc.filter(s => !cierresHoy.some(c => c.sucursal_id === s.id)).map(s => s.nombre).join(', ') || 'Todas cerraron'}</span></div>
    <div class="kpi ${tot && tot.f + tot.s < 0 ? 'bad' : ''}"><span class="muted">Neto semana pasada</span><b class="num">${tot ? moneyS(tot.f + tot.s) : '…'}</b><span class="muted">${tot ? `faltante ${money(tot.f)} · sobrante ${moneyS(tot.s)}` : 'calculando'}</span></div>
   </div>
@@ -259,21 +292,60 @@ function vResumen() {
   </div>`;
 }
 
+/* ---------- Compras: pedidos a proveedor (los hace la dueña) ---------- */
+const recibidoCompra = c => { const o = {}; (c.ingresos || []).forEach(i => (i.ingreso_items || []).forEach(x => { o[x.producto_id] = (o[x.producto_id] || 0) + x.unidades; })); return o; };
+const comprasAbiertas = () => S.compras.filter(c => c.estado === 'pedida' || c.estado === 'parcial');
+const sinSQL14 = '<div class="note">Falta correr el <b>SQL 14</b> en Supabase para usar esta pantalla.</div>';
+function vCompras() {
+  const own = isOwner(); const O = S.oc;
+  if (!S.comprasOk) return head('Compras', 'Pedidos a proveedor', '') + sinSQL14;
+  if (!O.prov) O.prov = S.provs.find(p => p.nombre !== 'Cocina central')?.id;
+  const list = O.buscar ? activos().filter(p => norm(p.nombre).includes(norm(O.buscar))) : activos().filter(p => p.categoria_id === O.cat);
+  const elegidos = Object.entries(O.qty).filter(([, n]) => +n > 0);
+  const estimado = sum(elegidos.map(([pid, n]) => +n * (S.costos[pid] || 0)));
+  const nuevo = own ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Nuevo pedido</h2><span class="muted small">Ricardo lo verá en "Ingreso a bodega" cuando llegue la mercadería.</span></div>
+   <div class="row" style="align-items:flex-end;gap:12px">
+    <div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><select id="ocprov" data-key="oc.prov">${S.provs.filter(p => p.nombre !== 'Cocina central').map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>
+    <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}" min="${hoy()}"></div>
+    <div class="field" style="flex:1;min-width:200px"><label for="ocnota">Nota (opcional)</label><input id="ocnota" data-key="oc.nota" value="${h(O.nota)}" placeholder="Ej. Pedir factura a nombre de…"></div></div>
+   <div class="row"><input id="ocbuscar" data-buscar="oc" value="${h(O.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
+    <div class="chips">${S.cats.map(c => `<button class="chip" data-act="occat" data-v="${c.id}" aria-pressed="${O.cat === c.id && !O.buscar}">${h(c.nombre)}</button>`).join('')}</div></div>
+   <div class="tbl-wrap" style="max-height:52vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">En bodega</th><th class="r">Costo</th><th class="r">Pedir (unidades)</th></tr></thead><tbody>
+   ${list.map(p => `<tr><td>${prodCell(p)}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td><td class="r muted">${S.costos[p.id] == null ? '—' : money(S.costos[p.id])}</td><td class="r">${stepper('oc.qty.' + p.id, O.qty[p.id])}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin productos.</td></tr>'}
+   </tbody></table></div>
+   ${elegidos.length ? `<div class="desp-items">${elegidos.map(([pid, n]) => `<span class="chip">${h(S.P[pid]?.nombre)} <b>×${n}</b></span>`).join('')}</div>` : ''}
+   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="octot">${elegidos.length} productos · ${sum(elegidos.map(([, n]) => +n))} unidades${estimado ? ' · aprox. ' + money(estimado) : ''}</span><button class="btn primary" data-act="ocCrear" id="ocbtn" ${elegidos.length ? '' : 'disabled'}>Guardar pedido</button></div>
+  </section>` : '';
+  const filas = S.compras.map(c => { const rec = recibidoCompra(c); const pedU = sum(c.compra_items.map(i => i.cantidad)); const recU = sum(c.compra_items.map(i => Math.min(rec[i.producto_id] || 0, i.cantidad)));
+    const abierta = S.ocAbierta === c.id;
+    const det = abierta ? `<tr><td colspan="8"><div class="edit-box"><table><thead><tr><th>Producto</th><th class="r">Pedido</th><th class="r">Llegó</th><th class="r">Falta</th></tr></thead><tbody>${c.compra_items.map(i => { const r = rec[i.producto_id] || 0; const f = i.cantidad - r; return `<tr><td>${h(S.P[i.producto_id]?.nombre)}</td><td class="r">${i.cantidad}</td><td class="r">${r || '<span class="muted">0</span>'}</td><td class="r ${f > 0 ? 'neg' : ''}">${f > 0 ? f : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table>${c.nota ? `<p class="muted small" style="margin:0">Nota: ${h(c.nota)}</p>` : ''}</div></td></tr>` : '';
+    return `<tr><td class="mono">${h(c.codigo)}</td><td><b>${h(c.proveedores?.nombre)}</b></td><td>${fFecha(c.fecha)}<br><span class="muted small">${h(c.creada_por)}</span></td><td>${c.fecha_esperada ? fFecha(c.fecha_esperada) : '<span class="muted">—</span>'}${c.fecha_esperada && c.fecha_esperada < hoy() && (c.estado === 'pedida' || c.estado === 'parcial') ? ' <span class="pill bad">atrasado</span>' : ''}</td><td class="r">${c.compra_items.length} · ${recU}/${pedU} u</td><td>${ST_OC[c.estado] || h(c.estado)}</td>
+     <td class="r" style="white-space:nowrap"><button class="btn" data-act="ocVer" data-v="${c.id}">${abierta ? 'Ocultar' : 'Ver'}</button>${c.estado === 'pedida' || c.estado === 'parcial' ? ` <button class="btn primary" data-act="ocRecibir" data-v="${c.id}">Recibir</button>${own && c.estado === 'pedida' ? ` <button class="btn danger" data-act="ocCancelar" data-v="${c.id}">Cancelar</button>` : ''}` : ''}</td></tr>${det}`; }).join('');
+  return head('Compras', 'Pedidos a proveedor', own ? 'Lo que la dueña le pide a cada proveedor. Cuando llega, bodega lo cuenta en "Ingreso a bodega" contra este pedido y se ve qué faltó.' : 'Los pedidos que hizo la dueña. Cuando llegue la mercadería, toque Recibir y cuéntela.') + nuevo + `
+  <section class="panel"><div class="panel-h"><h2>Pedidos</h2><span class="muted small">${comprasAbiertas().length} pendientes de llegar</span></div><div class="tbl-wrap"><table><thead><tr><th>Pedido</th><th>Proveedor</th><th>Hecho</th><th>Llega</th><th class="r">Productos · llegó</th><th>Estado</th><th></th></tr></thead><tbody>${filas || '<tr><td colspan="7" class="muted">Todavía no hay pedidos.</td></tr>'}</tbody></table></div></section>`;
+}
+
 function vIngreso() {
-  const list = S.ing.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.ing.buscar))) : activos().filter(p => p.categoria_id === S.ing.cat);
+  const comp = S.compras.find(c => c.id === +S.ing.compra);
+  const rec = comp ? recibidoCompra(comp) : {}; const pedido = comp ? Object.fromEntries(comp.compra_items.map(i => [i.producto_id, i.cantidad])) : null;
+  const list = S.ing.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.ing.buscar)))
+    : comp ? comp.compra_items.map(i => S.P[i.producto_id]).filter(Boolean) : activos().filter(p => p.categoria_id === S.ing.cat);
   const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length;
-  return head('Bodega central · Inventario', 'Ingreso de proveedor', 'Cuente lo que llegó y anótelo. Al cerrar, queda registrado quién lo contó y a qué hora, y el inventario de bodega se actualiza.') + `
+  const abiertas = comprasAbiertas();
+  return head('Bodega central · Inventario', 'Ingreso a bodega', 'Cuente lo que llegó y anótelo. Si viene de un pedido a proveedor, elíjalo para ver lo que se pidió. Al cerrar queda registrado quién lo contó y el inventario de bodega se actualiza.') + `
   <section class="panel stack">
-   <div class="row"><div class="field" style="min-width:260px"><label for="prov">Proveedor</label><select id="prov" data-key="ing.prov">${S.provs.map(p => `<option value="${p.id}"${+S.ing.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>
-   <div class="field" style="flex:1;min-width:200px"><label for="ingbuscar">Buscar</label><input id="ingbuscar" data-buscar="ing" value="${h(S.ing.buscar || '')}" placeholder="Escriba parte del nombre…" autocomplete="off"></div>
-   <div class="chips" style="margin-left:auto">${S.cats.map(c => `<button class="chip" data-act="ingcat" data-v="${c.id}" aria-pressed="${S.ing.cat === c.id}">${h(c.nombre)}</button>`).join('')}</div></div>
-   <div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Sueltas en bodega</th><th class="r">Unidades que llegaron</th></tr></thead><tbody>
-   ${list.map(p => `<tr><td>${prodCell(p, isOwner() ? (S.costos[p.id] == null ? '<span style="color:var(--mustard)">Sin costo registrado</span>' : 'Costo ' + money(S.costos[p.id])) : '')}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td><td class="r">${stepper('ing.qty.' + p.id, S.ing.qty[p.id])}</td></tr>`).join('')}
+   <div class="row" style="align-items:flex-end">
+    ${S.comprasOk ? `<div class="field" style="min-width:260px"><label for="ingcompra">Contra el pedido</label><select id="ingcompra" data-key="ing.compra"><option value="">Sin pedido (ingreso suelto)</option>${abiertas.map(c => `<option value="${c.id}"${comp?.id === c.id ? ' selected' : ''}>${h(c.codigo)} · ${h(c.proveedores?.nombre)}${c.fecha_esperada ? ' · llega ' + fFecha(c.fecha_esperada) : ''}</option>`).join('')}</select></div>` : ''}
+    <div class="field" style="min-width:220px"><label for="prov">Proveedor</label><select id="prov" data-key="ing.prov" ${comp ? 'disabled' : ''}>${S.provs.map(p => `<option value="${p.id}"${+(comp ? comp.proveedor_id : S.ing.prov) === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>
+    <div class="field" style="flex:1;min-width:200px"><label for="ingbuscar">Buscar</label><input id="ingbuscar" data-buscar="ing" value="${h(S.ing.buscar || '')}" placeholder="Escriba parte del nombre…" autocomplete="off"></div></div>
+   ${comp ? `<div class="note small">Mostrando lo del pedido <b>${h(comp.codigo)}</b>. Si llegó algo que no estaba en el pedido, búsquelo arriba.</div>` : `<div class="chips">${S.cats.map(c => `<button class="chip" data-act="ingcat" data-v="${c.id}" aria-pressed="${S.ing.cat === c.id}">${h(c.nombre)}</button>`).join('')}</div>`}
+   <div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Sueltas en bodega</th>${comp ? '<th class="r">Pedido</th><th class="r">Ya llegó</th>' : ''}<th class="r">Unidades que llegaron</th></tr></thead><tbody>
+   ${list.map(p => `<tr><td>${prodCell(p, isOwner() ? (S.costos[p.id] == null ? '<span style="color:var(--mustard)">Sin costo registrado</span>' : 'Costo ' + money(S.costos[p.id])) : '')}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>${comp ? `<td class="r num">${pedido[p.id] ?? '<span class="muted">—</span>'}</td><td class="r num muted">${rec[p.id] || 0}</td>` : ''}<td class="r">${stepper('ing.qty.' + p.id, S.ing.qty[p.id])}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin productos.</td></tr>'}
    </tbody></table></div>
    <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="ingtot">${cnt} productos · ${tot} unidades</span><button class="btn primary" data-act="closeIng" ${tot ? '' : 'disabled'} id="ingbtn">Cerrar ingreso</button></div>
   </section>
   <section class="panel"><div class="panel-h"><h2>Últimos ingresos</h2></div><div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th class="r">Productos</th><th class="r">Unidades</th><th>Cerrado por</th></tr></thead><tbody>
-  ${S.ingresos.map(i => `<tr><td>${fCuando(i.cerrado_en)}</td><td>${h(i.proveedores?.nombre)}</td><td class="r">${i.ingreso_items.length}</td><td class="r">${sum(i.ingreso_items.map(x => x.unidades)).toLocaleString('es')}</td><td>${h(i.cerrado_por)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  ${S.ingresos.map(i => `<tr><td>${fCuando(i.cerrado_en)}</td><td>${h(i.proveedores?.nombre)}${i.compra_id ? ` <span class="muted small">· ${h(S.compras.find(c => c.id === i.compra_id)?.codigo || 'pedido')}</span>` : ''}</td><td class="r">${i.ingreso_items.length}</td><td class="r">${sum(i.ingreso_items.map(x => x.unidades)).toLocaleString('es')}</td><td>${h(i.cerrado_por)}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
 
 function dibujarCodigos() { if (window.JsBarcode) document.querySelectorAll('#modal svg[data-code]').forEach(s => { try { JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2, background: '#ffffff', lineColor: '#111111' }); } catch { } }); }
@@ -310,14 +382,17 @@ const manana = () => addDays(hoy(), 1);
 const pedidoDe = (f, s) => (S.pedidos[f] ||= {})[s] ||= {};
 const pedidoUnidades = (f, s) => sum(Object.values(S.pedidos[f]?.[s] || {}));
 const R = (s, pid) => S.exist[s]?.[pid] ?? 0;
+const selFecha = (key, F) => `<div class="row fecha-sel"><div class="seg2">${[[hoy(), 'Hoy'], [manana(), 'Mañana']].map(([f, l]) => `<button data-act="setFecha" data-k="${key}" data-v="${f}" aria-pressed="${F === f}">${l}</button>`).join('')}</div><input type="date" class="fecha-in" data-fecha="${key}" value="${F}" aria-label="Elegir otra fecha"><b class="fecha-txt">${DAYN[diaSemana(F)]} ${new Date(F + 'T12:00:00').getDate()} ${MESES[new Date(F + 'T12:00:00').getMonth()]}</b></div>`;
+const envioDe = (s, f) => S.envios.find(e => e.sucursal_id === s && e.fecha === f && (e.origen === 'pedido' || e.origen === 'plan'));
 function vDistrib() {
-  const tab = S.dist.tab;
-  const tabs = `<div class="seg2" role="tablist" aria-label="Distribución">${[['pedido', 'Pedido del día'], ['despacho', 'Despacho de hoy'], ['plan', 'Pedido base']].map(([k, l]) => `<button role="tab" data-act="dtab" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
-  const body = tab === 'pedido' ? vPedido() : tab === 'despacho' ? vDespacho() : vPlan();
-  return head(fechaLarga(), 'Distribución', 'Cada mañana la dueña ve cuánto le quedó a cada sucursal (R, del cierre de anoche) y decide cuánto enviar. Quien distribuye despacha y marca la entrega; la sucursal confirma escaneando.', tabs) + body;
+  const tab = S.dist.tab === 'plan' ? 'plan' : 'pedido';
+  const tabs = `<div class="seg2" role="tablist" aria-label="Distribución">${[['pedido', 'Distribución por día'], ['plan', 'Pedido base']].map(([k, l]) => `<button role="tab" data-act="dtab" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
+  const body = tab === 'pedido' ? vPedido() : vPlan();
+  return head('Operación', 'Distribución', 'La dueña o Chris deciden cuánto enviar a cada sucursal según lo que le quedó (R, del último cierre). Elija el día en que se va a entregar: se puede programar con días de anticipación. Bodega arma los envíos con esta lista.', tabs) + body;
 }
 function vPedido() {
-  const own = isOwner(); const F = S.dist.fecha; const cat = S.dist.cat;
+  const own = true; const F = S.dist.fecha; const cat = S.dist.cat;
+  if (!S.pedCargados[F]) asegurarPedidos(F);
   const prods = S.dist.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : activos().filter(p => cat === 'todas' || p.categoria_id === cat);
   const cats = [['coc', 'Cocina'], ...S.cats.filter(c => c.id !== 'coc').map(c => [c.id, c.nombre]), ['todas', 'Todo']];
   const rows = prods.map(p => {
@@ -327,42 +402,52 @@ function vPedido() {
     const rec = p.categoria_id === 'coc' ? `<br><input class="receta" data-receta="${p.id}" value="${h(S.recetas[F]?.[p.id] || '')}" placeholder="Receta del día" ${own ? '' : 'disabled'} aria-label="Receta del día de ${h(p.nombre)}">` : '';
     return `<tr><td class="stick">${h(p.nombre)}${rec}</td>${cells}<td class="r"><b id="tr-${p.id}">${tot || ''}</b></td></tr>`;
   }).join('');
-  const despachado = s => S.envios.some(e => e.sucursal_id === s && e.fecha === F && e.origen === 'pedido');
+  const despachado = s => !!envioDe(s, F);
   return `<section class="panel stack">
    <div class="row" style="justify-content:space-between">
-    <div class="row"><div class="seg2">${[[hoy(), 'Hoy · ' + fFecha(hoy())], [manana(), 'Mañana · ' + fFecha(manana())]].map(([f, l]) => `<button data-act="dfecha" data-v="${f}" aria-pressed="${F === f}">${l}</button>`).join('')}</div></div>
-    <div class="row">${own ? '<button class="btn" data-act="llenarBase">Llenar con pedido base</button>' : '<span class="muted small">Lo decide la dueña</span>'}<button class="btn" data-act="hojaCocina">Imprimir hoja de cocina</button></div>
+    ${selFecha('dist.fecha', F)}
+    <div class="row"><button class="btn" data-act="llenarBase">Llenar con pedido base</button><button class="btn" data-act="hojaCocina">Imprimir hoja de cocina</button></div>
    </div>
+   ${F < hoy() ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}
    <div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
    <div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>
    <p class="muted small" style="margin:0"><b>R</b> = lo que le quedó a la sucursal en su último cierre (más lo recibido después). Escriba cuánto enviar; a la derecha sale el total con que va a quedar. Se guarda solo.</p>
-   <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(s => `<th class="r">${h(s.nombre)}<br><span class="muted small">${S.ultCierre[s.id] ? 'cierre ' + fFecha(S.ultCierre[s.id]) : 'sin cierre'}${despachado(s.id) ? ' · despachado' : ''}</span></th>`).join('')}<th class="r">Total</th></tr></thead>
+   <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(s => `<th class="r">${h(s.nombre)}<br><span class="muted small">${S.ultCierre[s.id] ? 'cierre ' + fFecha(S.ultCierre[s.id]) : 'sin cierre'}${despachado(s.id) ? ' · <b style="color:var(--olive)">armado</b>' : ''}</span></th>`).join('')}<th class="r">Total</th></tr></thead>
    <tbody>${rows || '<tr><td colspan="9" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody>
    <tfoot><tr class="sub"><td class="stick">Unidades a enviar</td>${S.suc.map(s => `<td class="r"><b id="tc-${s.id}">${pedidoUnidades(F, s.id) || ''}</b></td>`).join('')}<td></td></tr></tfoot></table></div>
-   ${F === hoy() ? `<div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="dtab" data-v="despacho">Ir a despachar →</button></div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="irArmar" data-v="${F}">Ir a armar los envíos de este día →</button></div>
   </section>`;
 }
-function vDespacho() {
-  // Solo se despacha lo que la dueña puso en el Pedido del día (el pedido base sirve únicamente para llenarlo rápido)
-  const F = hoy();
-  const lista = S.suc.filter(s => pedidoUnidades(F, s.id) > 0 || envioHoy(s.id));
+
+/* ---------- Armar envíos: checklist por sucursal según la distribución ---------- */
+const itemsEnvio = e => e.envio_items?.length ? e.envio_items.map(i => ({ pid: i.producto_id, n: i.cantidad, r: i.recibido }))
+  : Object.values((e.paquetes || []).reduce((a, k) => { const o = a[k.producto_id] ||= { pid: k.producto_id, n: 0, r: null }; o.n += k.unidades; return a; }, {}));
+function vArmado() {
+  const F = S.arm.fecha; if (!S.pedCargados[F]) asegurarPedidos(F);
+  const lista = S.suc.filter(s => pedidoUnidades(F, s.id) > 0 || envioDe(s.id, F));
   const cards = lista.map(s => {
-    const e = envioHoy(s.id); let st, act = '';
-    const items = e ? Object.values(e.paquetes.reduce((a, k) => { const o = a[k.producto_id] ||= { pid: k.producto_id, n: 0 }; o.n += k.unidades; return a; }, {}))
-                    : Object.entries(S.pedidos[F]?.[s.id] || {}).filter(([, n]) => n > 0).map(([pid, n]) => ({ pid, n }));
-    const total = sum(items.map(i => i.n));
-    if (!e) { st = '<span class="pill neutral">Por despachar</span>'; act = `<button class="btn primary" data-act="dDespPed" data-v="${s.id}">Despachar</button>`; }
-    else if (e.estado === 'en_camino') { st = `${ST.en_camino} <span class="muted small">salió ${fHora(e.salio_en)} · ${h(e.salio_por)}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn" data-act="printEnv" data-v="${e.id}">Etiquetas</button><button class="btn primary" data-act="dEntr" data-v="${e.id}">Marcar entregado</button>`; }
-    else if (e.estado === 'entregado') { st = `${ST.entregado} <span class="muted small">dejado ${fHora(e.entregado_en)} · ${h(e.entregado_por)}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn" data-act="printEnv" data-v="${e.id}">Etiquetas</button>`; }
-    else st = `${ST[e.estado]} <span class="muted small">${h(e.recibido_por)} · ${fHora(e.recibido_en)}</span>`;
-    return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b>${e ? ` <span class="mono muted">${e.codigo}</span>` : ''}<div>${st}</div></div><div class="row">${act}</div></div>
-      <div class="desp-items">${items.map(i => `<span class="chip">${h(S.P[i.pid]?.nombre)} <b>×${i.n}</b></span>`).join('')}</div>
-      <span class="muted small">${items.length} productos · ${total} unidades</span></div>`;
+    const e = envioDe(s.id, F);
+    if (e) { const items = itemsEnvio(e);
+      return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b> <span class="mono muted">${e.codigo}</span><div>${ST[e.estado] || ''} <span class="muted small">${e.armado_por ? 'armó ' + h(e.armado_por) + ' · ' + fCuando(e.armado_en) : ''}</span></div></div><div class="row"><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button></div></div>
+        <div class="desp-items">${items.map(i => `<span class="chip">${h(S.P[i.pid]?.nombre)} <b>×${i.n}</b></span>`).join('')}</div></div>`; }
+    const ped = Object.entries(S.pedidos[F]?.[s.id] || {}).filter(([, n]) => n > 0).map(([pid, n]) => [+pid, n])
+      .sort((a, b) => (S.cats.findIndex(c => c.id === S.P[a[0]]?.categoria_id) - S.cats.findIndex(c => c.id === S.P[b[0]]?.categoria_id)) || a[0] - b[0]);
+    const qty = S.arm.qty[s.id] ||= {}; const chk = S.arm.chk[s.id] ||= {};
+    ped.forEach(([pid, n]) => { if (qty[pid] === undefined) qty[pid] = String(n); });
+    const hechos = ped.filter(([pid]) => chk[pid]).length; const abierta = S.arm.abierta === s.id;
+    const total = sum(ped.map(([pid]) => +qty[pid] || 0));
+    if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${s.id}">Armar</button></div></div></div>`;
+    const filas = ped.map(([pid, n]) => { const p = S.P[pid]; const bod = S.stock[pid]?.sueltas ?? 0; const poco = p?.categoria_id !== 'coc' && bod < (+qty[pid] || 0);
+      return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${s.id}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ' <span class="neg small">no alcanza</span>' : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${s.id}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
+    return `<div class="desp-card arm-open"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div class="muted small">Marque cada producto cuando lo ponga en el envío. Si no hay suficiente, cambie la cantidad a lo que sí va.</div></div><div class="row"><button class="btn" data-act="armCerrar">Cerrar</button></div></div>
+      <div class="arm-list">${filas}</div>
+      <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px"><span class="muted"><b>${hechos} de ${ped.length}</b> marcados · <span id="armtot-${s.id}">${total} unidades</span></span><button class="btn primary" data-act="armListo" data-v="${s.id}" ${hechos === ped.length && ped.length ? '' : 'disabled'}>${hechos === ped.length ? 'Envío armado' : 'Marque todos los productos'}</button></div></div>`;
   }).join('');
-  const sinPedido = S.suc.filter(s => !lista.includes(s)).map(s => s.nombre);
-  return `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Despacho de hoy · ${DAYN[diaSemana(F)]}</h2><span class="muted">Se despacha exactamente lo del Pedido del día</span></div>
-   ${cards || `<div class="note">Todavía no hay pedido para hoy. La dueña lo arma en <button class="linkbtn" data-act="dtab" data-v="pedido">Pedido del día</button>.</div>`}
-   ${cards && sinPedido.length ? `<span class="muted small">Sin pedido hoy: ${sinPedido.map(h).join(', ')}</span>` : ''}</section>`;
+  const sin = S.suc.filter(s => !lista.includes(s)).map(s => s.nombre);
+  return head('Bodega central · Operación', 'Armar envíos', 'Bodega arma cada envío según la distribución del día. Al terminar, el envío queda listo en bodega; en "Envíos" se marca cuando sale y se muestra el código QR a la sucursal.') + `
+  <section class="panel stack"><div class="row" style="justify-content:space-between">${selFecha('arm.fecha', F)}<button class="btn" data-act="irDist" data-v="${F}">Ver la distribución</button></div>
+   ${cards || `<div class="note">No hay distribución para este día. Se hace en <button class="linkbtn" data-act="irDist" data-v="${F}">Distribución</button>.</div>`}
+   ${cards && sin.length ? `<span class="muted small">Sin envío este día: ${sin.map(h).join(', ')}</span>` : ''}</section>`;
 }
 function vPlan() {
   const own = isOwner(); const hoyIdx = diaSemana(hoy());
@@ -400,24 +485,44 @@ function refrescarTotalesPedido(s, pid) {
   const tc = $(`tc-${s}`); if (tc) tc.textContent = pedidoUnidades(F, s) || '';
 }
 
+function envioCard(e) {
+  const items = itemsEnvio(e); const total = sum(items.map(i => i.n)); const recibido = e.estado === 'recibido' || e.estado === 'con_diferencia';
+  let st = ST[e.estado] || h(e.estado), act = '';
+  if (e.estado === 'armado') { st += ` <span class="muted small">armó ${h(e.armado_por || '')} · ${fCuando(e.armado_en)}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn primary" data-act="salirEnv" data-v="${e.id}">Salió de bodega</button>`; }
+  else if (e.estado === 'en_camino') { st += ` <span class="muted small">salió ${fCuando(e.salio_en)} · ${h(e.salio_por || '')}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn" data-act="dEntr" data-v="${e.id}">Marcar entregado</button><button class="btn primary" data-act="qrEnv" data-v="${e.id}">${ICON.qr} Mostrar QR</button>`; }
+  else if (e.estado === 'entregado') { st += ` <span class="muted small">dejado ${fCuando(e.entregado_en)} · ${h(e.entregado_por || '')}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn primary" data-act="qrEnv" data-v="${e.id}">${ICON.qr} Mostrar QR</button>`; }
+  else st += ` <span class="muted small">${h(e.recibido_por || '')} · ${fCuando(e.recibido_en)}</span>`;
+  const chips = items.map(i => { const d = recibido && i.r != null ? i.r - i.n : 0;
+    return `<span class="chip ${d ? 'chip-bad' : ''}">${h(S.P[i.pid]?.nombre)} <b>×${i.n}</b>${d ? ` <span class="neg">llegó ${i.r}</span>` : ''}</span>`; }).join('');
+  return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(sucNombre(e.sucursal_id))}</b> <span class="mono muted">${e.codigo}</span>${e.origen === 'extra' ? ' <span class="pill neutral">extra</span>' : ''}<div>${st}</div></div><div class="row">${act}</div></div>
+    <div class="desp-items">${chips || `<span class="muted small">${e.paquetes?.length || 0} paquetes del sistema anterior</span>`}</div><span class="muted small">${items.length} productos · ${total} unidades</span></div>`;
+}
 function vEnvios() {
-  const avail = {}; S.paqBodega.filter(x => !S.env.codes.includes(x.codigo)).forEach(x => (avail[x.producto_id] ||= []).push(x));
-  const inDraft = {}; S.env.codes.forEach(c => { const pk = S.paqBodega.find(x => x.codigo === c); if (pk) inDraft[pk.producto_id] = (inDraft[pk.producto_id] || 0) + 1; });
-  return head('Bodega central · Distribución', 'Envíos', 'Todo lo que sale de bodega en las últimas dos semanas. Para algo fuera del plan, arme aquí un envío extra.') + `
-  <section class="panel"><div class="panel-h"><h2>Historial</h2></div><div class="tbl-wrap"><table><thead><tr><th>Envío</th><th>Sucursal</th><th>Salió</th><th>Lo dejó</th><th class="r">Paquetes</th><th>Estado</th><th>Recibió</th><th></th></tr></thead><tbody>
-  ${S.envios.map(e => { const falt = e.paquetes.filter(p => p.estado === 'faltante' || p.estado === 'danado').length; return `<tr><td class="mono">${e.codigo}${e.origen === 'extra' ? ' <span class="pill neutral">extra</span>' : ''}</td><td><b>${h(sucNombre(e.sucursal_id))}</b></td><td>${fCuando(e.salio_en)}<br><span class="muted small">${h(e.salio_por)}</span></td><td>${e.entregado_en ? `${fHora(e.entregado_en)}<br><span class="muted small">${h(e.entregado_por)}</span>` : '<span class="muted">—</span>'}</td><td class="r">${e.paquetes.length}${falt ? ` <span class="neg">(${falt} no llegó)</span>` : ''}</td><td>${ST[e.estado]}</td><td>${e.recibido_por ? h(e.recibido_por) + '<br><span class="muted small">' + fHora(e.recibido_en) + '</span>' : '<span class="muted">—</span>'}</td><td class="r" style="white-space:nowrap"><button class="btn" data-act="printEnv" data-v="${e.id}">Etiquetas</button>${e.estado === 'en_camino' || e.estado === 'entregado' ? ` <button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button>` : ''}</td></tr>`; }).join('')}
-  </tbody></table></div></section>
-  <div class="grid2b">
-   <section class="panel stack"><h2>Envío extra</h2>
-    <div class="field"><label>Sucursal destino</label><div class="chips">${S.suc.map(s => `<button class="chip" data-act="envsuc" data-v="${s.id}" aria-pressed="${S.env.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div></div>
-    <div class="field"><label for="envscan">Escanear etiqueta</label><div class="row"><input id="envscan" data-key="env.scan" class="mono" placeholder="GRT001234" style="flex:1;min-width:0" value="${h(S.env.scan)}"><button class="btn" data-act="envScan">Agregar</button></div></div>
-    <div>${Object.keys(inDraft).length ? `<table><tbody>${Object.entries(inDraft).map(([pid, c]) => `<tr><td>${prodCell(S.P[pid])}</td><td class="r num"><b>${c}</b> paq</td><td class="r"><button class="x" data-act="envDel" data-v="${pid}" aria-label="Quitar uno">×</button></td></tr>`).join('')}</tbody></table>` : '<div class="note">Todavía no hay paquetes en este envío.</div>'}</div>
-    <button class="btn primary" data-act="despachar" ${S.env.codes.length ? '' : 'disabled'}>Despachar a ${h(sucNombre(S.env.suc))} · ${S.env.codes.length} paquetes</button>
-   </section>
-   <section class="panel" style="min-width:0"><div class="panel-h"><h2>Disponibles en bodega</h2><span class="muted">Toque para agregar un paquete</span></div><div class="tbl-wrap"><table><tbody>
-    ${Object.entries(avail).map(([pid, arr]) => `<tr><td>${prodCell(S.P[pid], arr[0].unidades + ' u por paquete')}</td><td class="r num">${arr.length} disponibles</td><td class="r"><button class="btn" data-act="envAdd" data-v="${pid}">+ 1</button></td></tr>`).join('') || '<tr><td class="muted">No hay paquetes disponibles. Ármelos en "Armar paquetes".</td></tr>'}
-   </tbody></table></div></section>
-  </div>`;
+  const F = S.envF || hoy();
+  const delDia = S.envios.filter(e => e.fecha === F);
+  const pendientes = S.envios.filter(e => e.fecha !== F && ['armado', 'en_camino', 'entregado'].includes(e.estado)).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const sinArmar = S.suc.filter(s => pedidoUnidades(F, s.id) > 0 && !envioDe(s.id, F)).map(s => s.nombre);
+  return head('Bodega central · Operación', 'Envíos', 'Cada envío pasa por: armado en bodega → salió → entregado → la sucursal lo recibe escaneando el QR y contando lo que llegó (sin ver las cantidades). Si no cuadra, aparece aquí en rojo.') + `
+  <section class="panel stack"><div class="row" style="justify-content:space-between">${selFecha('envF', F)}<span class="muted small">${delDia.length} envío(s)</span></div>
+   ${delDia.map(envioCard).join('') || '<div class="note">No hay envíos para este día.</div>'}
+   ${sinArmar.length ? `<div class="flash warn small">Falta armar: ${sinArmar.map(h).join(', ')}. <button class="linkbtn" data-act="irArmar" data-v="${F}">Ir a armar</button></div>` : ''}</section>
+  ${pendientes.length ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Otros días sin recibir</h2><span class="muted small">Programados o todavía no recibidos por la sucursal</span></div>
+   ${pendientes.map(e => `<div class="row small" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0"><span><b>${fFecha(e.fecha)}</b> · ${h(sucNombre(e.sucursal_id))} <span class="mono muted">${e.codigo}</span></span><span>${ST[e.estado]} <button class="linkbtn" data-act="irEnvios" data-v="${e.fecha}">Ver</button></span></div>`).join('')}</section>` : ''}
+  <section class="panel"><div class="panel-h"><h2>Historial · últimas dos semanas</h2></div><div class="tbl-wrap"><table><thead><tr><th>Envío</th><th>Para el</th><th>Sucursal</th><th>Salió</th><th class="r">Productos</th><th>Estado</th><th>Recibió</th></tr></thead><tbody>
+  ${S.envios.filter(e => e.fecha <= hoy()).map(e => { const it = itemsEnvio(e); const dif = it.filter(i => i.r != null && i.r !== i.n).length;
+    return `<tr><td class="mono"><button class="linkbtn" data-act="irEnvios" data-v="${e.fecha}">${e.codigo}</button></td><td>${fFecha(e.fecha)}</td><td><b>${h(sucNombre(e.sucursal_id))}</b></td><td>${e.salio_en ? fCuando(e.salio_en) + '<br><span class="muted small">' + h(e.salio_por || '') + '</span>' : '<span class="muted">—</span>'}</td><td class="r">${it.length}${dif ? ` <span class="neg">(${dif} no cuadra)</span>` : ''}</td><td>${ST[e.estado] || h(e.estado)}</td><td>${e.recibido_por ? h(e.recibido_por) + '<br><span class="muted small">' + fCuando(e.recibido_en) + '</span>' : '<span class="muted">—</span>'}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Sin envíos.</td></tr>'}
+  </tbody></table></div></section>`;
+}
+const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+async function mostrarQR(id) {
+  const e = S.envios.find(x => x.id === +id); if (!e) return;
+  S.modal = { tipo: 'info', titulo: 'Envío ' + e.codigo, html: `<div class="qr-box"><div id="qrimg" class="qr-img" aria-label="Código QR del envío ${h(e.codigo)}"><span class="muted">Generando QR…</span></div>
+    <div class="qr-cod mono">${h(e.codigo)}</div><p style="margin:0">Para <b>${h(sucNombre(e.sucursal_id))}</b> · ${itemsEnvio(e).length} productos</p>
+    <p class="muted small" style="margin:0">En la tablet: <b>Recibir envío → Escanear QR</b>. Si la cámara no lee, que escriban el código.</p></div>` };
+  renderModal();
+  try { await cargarScript(QR_LIB); const box = $('qrimg'); if (!box) return; box.innerHTML = '';
+    new window.QRCode(box, { text: e.codigo, width: 260, height: 260, colorDark: '#000000', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M }); }
+  catch { const box = $('qrimg'); if (box) box.innerHTML = '<span class="err">No se pudo generar el QR (sin internet). La sucursal puede escribir el código.</span>'; }
 }
 
 function vSuper() {
@@ -528,7 +633,8 @@ function vProductos() {
 }
 /* =================== ASISTENCIA =================== */
 /* ---------- Tablet: marcar entrada / salida con código y foto ---------- */
-function nuevaMarca() { return { paso: 'codigo', codigo: '', nombre: '', siguiente: '', err: '', busy: false, foto: null, res: null }; }
+function nuevaMarca() { return { paso: 'codigo', codigo: '', nombre: '', siguiente: '', err: '', busy: false, foto: null, res: null, motivo: '', temprano: false }; }
+const MOTIVOS = ['Enfermedad', 'Permiso', 'Cita médica', 'Emergencia', 'Otro'];
 function tAsis() {
   const a = S.t.as ||= nuevaMarca();
   const volver = `<button class="back" data-act="asSalir">← Inicio</button>`;
@@ -536,8 +642,17 @@ function tAsis() {
     <div class="asis-cod">${[0, 1, 2, 3, 4].map(i => `<span class="${i < a.codigo.length ? 'on' : ''}">${a.codigo[i] ? '•' : ''}</span>`).join('')}</div>
     ${a.err ? `<div class="err" style="font-size:16px">${h(a.err)}</div>` : ''}${a.busy ? '<div class="muted">Buscando…</div>' : ''}
     <div class="teclado asis-tec">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `<button data-act="asTecla" data-v="${d}" ${a.busy ? 'disabled' : ''}>${d}</button>`).join('')}<button data-act="asTecla" data-v="borrar" class="t-sec">Borrar</button><button data-act="asTecla" data-v="0" ${a.busy ? 'disabled' : ''}>0</button><span></span></div></div>`;
+  if (a.paso === 'motivo') { const sel = a.motivoTipo || '';
+    return volver + `<div class="asis"><h1>${a.nombre ? h(a.nombre.split(' ')[0]) + ', ' : ''}todavía no son las ${h(a.hora || '5:00 pm')}</h1>
+    <p style="font-size:17px;margin:0">La salida antes de esa hora necesita un motivo. La dueña lo verá.</p>
+    <div class="motivos">${MOTIVOS.map(m => `<button class="chip" data-act="asMotivo" data-v="${m}" aria-pressed="${sel === m}">${m}</button>`).join('')}</div>
+    <input id="asdet" value="${h(a.motivoDet || '')}" placeholder="${sel === 'Otro' ? 'Escriba el motivo (obligatorio)' : 'Detalle (opcional)'}" style="height:52px;font-size:17px;width:100%;max-width:420px">
+    ${a.err ? `<div class="err">${h(a.err)}</div>` : ''}
+    <div class="row" style="justify-content:center"><button class="tbtn ghost" data-act="asSalir">Cancelar</button><button class="tbtn primary" data-act="asMotivoOk">Seguir: tomar foto →</button></div></div>`; }
   if (a.paso === 'foto') return volver + `<div class="asis"><h1>${a.nombre ? 'Hola, ' + h(a.nombre.split(' ')[0]) : 'Tome su foto'}</h1>
     <div class="asis-tipo ${a.siguiente === 'salida' ? 'sal' : ''}">${a.siguiente ? 'Va a marcar su ' + a.siguiente.toUpperCase() : 'Sin internet: se registrará al reconectar'}</div>
+    ${a.motivo ? `<div class="flash warn small">Salida anticipada: ${h(a.motivo)}</div>` : ''}
+    ${!a.siguiente && !a.motivo && new Date().getHours() < 17 ? '<button class="linkbtn" data-act="asMotivoIr">¿Está marcando su salida antes de las 5:00 pm? Toque aquí para poner el motivo.</button>' : ''}
     ${a.foto ? `<img class="asis-prev" src="${a.foto.url}" alt="Su foto">` : `<div class="cam selfie" id="selfie"><div class="cap" id="selfiecap">Iniciando cámara…</div></div>`}
     ${a.err ? `<div class="err">${h(a.err)}</div>` : ''}
     <div class="row" style="justify-content:center">${a.foto ? `<button class="tbtn ghost" data-act="asRepetir" ${a.busy ? 'disabled' : ''}>Repetir foto</button><button class="tbtn primary" data-act="asGuardar" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Guardando…' : 'Marcar ' + (a.siguiente || '')}</button>` : `<button class="tbtn primary" data-act="asFoto">Tomar foto</button>`}</div></div>`;
@@ -549,7 +664,7 @@ function tAsis() {
 }
 async function asBuscar() {
   const a = S.t.as; a.busy = true; a.err = ''; render();
-  try { const r = await q(sb.rpc('asistencia_quien', { p_codigo: a.codigo })); const x = r[0]; a.nombre = x.nombre; a.siguiente = x.siguiente; a.paso = 'foto'; }
+  try { const r = await q(sb.rpc('asistencia_quien', { p_codigo: a.codigo })); const x = r[0]; a.nombre = x.nombre; a.siguiente = x.siguiente; a.hora = (x.hora_minima || '5:00 pm').replace(/^0/, ''); a.temprano = !!x.temprano; a.paso = a.temprano ? 'motivo' : 'foto'; }
   catch (e) { if (esRed(e)) { a.nombre = ''; a.siguiente = ''; a.paso = 'foto'; } else { a.err = errMsg(e); a.codigo = ''; } }
   a.busy = false; render();
 }
@@ -579,11 +694,13 @@ async function subirFotoAsis(item) {
 }
 async function asGuardar() {
   const a = S.t.as; a.busy = true; a.err = ''; render();
-  const item = { tipo: 'as', rpc: 'marcar_asistencia', nombre: a.nombre, foto64: a.foto.data, args: { p_codigo: a.codigo, p_foto: null, p_client: uuid(), p_en: a.foto.en } };
+  const item = a.item ||= { tipo: 'as', rpc: 'marcar_asistencia', nombre: a.nombre, foto64: a.foto.data, args: { p_codigo: a.codigo, p_foto: null, p_client: uuid(), p_en: a.foto.en } };
+  if (a.motivo) item.args.p_motivo = a.motivo;
   try {
     await subirFotoAsis(item); const enLinea = { ...item.args, p_en: null };
     const r = (await q(sb.rpc('marcar_asistencia', enLinea)))[0]; a.res = r;
   } catch (e) {
+    if (!esRed(e) && /motivo/i.test(errMsg(e))) { a.busy = false; a.temprano = true; a.paso = 'motivo'; a.err = errMsg(e); render(); return; }
     if (!esRed(e)) { a.busy = false; a.err = 'No se pudo marcar: ' + errMsg(e); render(); return; }
     encolar(item); S.t.online = false; a.res = { nombre: a.nombre || 'Código ' + a.codigo, tipo: a.siguiente, en: a.foto.en, enCola: true };
   }
@@ -635,15 +752,104 @@ function vAsistencia() {
   ${S.asis.cargando ? '<div class="note">Cargando…</div>' : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : `
   <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
    <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucNombre(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
+  ${(() => { const ant = rows.filter(r => r.anticipada); return ant.length ? `<section class="panel"><div class="panel-h"><h2 style="color:var(--terra)">Salidas antes de las 5:00 pm</h2><span class="muted">${ant.length}</span></div>
+   <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id).nombre)}</b><br><span class="muted small">${h(sucNombre(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
   <section class="panel"><div class="panel-h"><h2>Resumen · ${per[S.asis.periodo].toLowerCase()}</h2></div><div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Sucursal</th><th class="r">Días laborados</th><th class="r">Horas</th><th class="r">Sin salida</th></tr></thead><tbody>
    ${Object.entries(resumen).map(([pid, o]) => { const p = persona(+pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(sucNombre(p.sucursal_id))}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
   </tbody></table></div></section>
   <section class="panel"><div class="panel-h"><h2>Marcas</h2><span class="muted small">Toque una foto para verla grande</span></div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
    ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${h(sucNombre((p.e || p.s).sucursal_id))}</td>
      <td>${p.e ? `<div class="asis-cel">${fotoMini(p.e)}<span>${fHora(p.e.en)}</span></div>` : '<span class="neg">Sin entrada</span>'}</td>
-     <td>${p.s ? `<div class="asis-cel">${fotoMini(p.s)}<span>${fHora(p.s.en)}</span></div>` : (j.dia === hoy() ? '<span class="pill warn">Trabajando</span>' : '<span class="neg">Sin salida</span>')}</td>
+     <td>${p.s ? `<div class="asis-cel">${fotoMini(p.s)}<span${p.s.anticipada ? ' class="neg"' : ''}>${fHora(p.s.en)}${p.s.anticipada ? `<br><span class="pill bad">Salió antes</span> <span class="small">${h(p.s.motivo || '')}</span>` : ''}</span></div>` : (j.dia === hoy() ? '<span class="pill warn">Trabajando</span>' : '<span class="neg">Sin salida</span>')}</td>
      <td class="r">${p.e && p.s ? fmtHoras((new Date(p.s.en) - new Date(p.e.en)) / 3600000) : '—'}</td></tr>`).join('')).join('') || '<tr><td colspan="6" class="muted">Sin marcas en este período.</td></tr>'}
   </tbody></table></div></section>`}`;
+}
+
+/* =================== MÉTRICAS (solo la dueña) =================== */
+const CHART_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';
+async function cargarMetricas() {
+  const M = S.met; M.cargando = true; M.err = ''; render();
+  const hasta = hoy(), desde = addDays(hasta, -(M.dias - 1));
+  try {
+    const [dias, prods, marcas, envs] = await Promise.all([
+      q(sb.rpc('metricas_diarias', { p_desde: desde, p_hasta: hasta })),
+      q(sb.rpc('metricas_productos', { p_desde: desde, p_hasta: hasta })),
+      q(sb.from('marcas').select('personal_id,sucursal_id,tipo,en,anticipada').gte('en', desde + 'T00:00:00-06:00').order('en')).catch(() => []),
+      q(sb.from('envios').select('id,sucursal_id,estado,fecha').gte('fecha', desde).lte('fecha', hasta)),
+    ]);
+    M.data = { desde, hasta, dias, prods, marcas, envs };
+  } catch (e) { M.err = errMsg(e); M.data = null; }
+  M.cargando = false; render();
+}
+function resumenMetricas() {
+  const D = S.met.data; const porSuc = {};
+  S.suc.forEach(s => { porSuc[s.id] = { venta: 0, vend: 0, fu: 0, fv: 0, sv: 0, horas: 0, cierres: 0, envios: 0, envDif: 0 }; });
+  D.dias.forEach(r => { const o = porSuc[r.sucursal_id]; if (!o) return; o.venta += +r.cinta || 0; o.vend += r.vendidos || 0; o.fu += r.faltante_u || 0; o.fv += +r.faltante_v || 0; o.sv += +r.sobrante_v || 0; o.cierres++; });
+  jornadas(D.marcas).forEach(j => { if (porSuc[j.sucursal_id]) porSuc[j.sucursal_id].horas += j.horas; });
+  D.envs.forEach(e => { const o = porSuc[e.sucursal_id]; if (!o) return; if (e.estado === 'recibido' || e.estado === 'con_diferencia') o.envios++; if (e.estado === 'con_diferencia') o.envDif++; });
+  return porSuc;
+}
+function vMetricas() {
+  const M = S.met;
+  if (!M.data && !M.cargando && !M.err) { M.cargando = true; setTimeout(() => { M.cargando = false; cargarMetricas(); }, 0); }
+  const rangos = [[7, '7 días'], [30, '30 días'], [90, '90 días']];
+  const top = head('General', 'Métricas', 'Ventas según la cinta, faltantes del cierre diario, envíos que no cuadraron y horas trabajadas, por sucursal. Cada sucursal tiene siempre el mismo color.',
+    `<div class="seg2" role="group" aria-label="Período">${rangos.map(([d, l]) => `<button data-act="metDias" data-v="${d}" aria-pressed="${M.dias === d}">${l}</button>`).join('')}</div>`);
+  if (M.cargando || (!M.data && !M.err)) return top + '<div class="note">Calculando…</div>';
+  if (M.err) return top + `<div class="err">No se pudieron calcular: ${h(M.err)}. ¿Ya corrió el SQL 14?</div>`;
+  const D = M.data; const ps = resumenMetricas(); const T = Object.values(ps).reduce((a, o) => { for (const k in o) a[k] = (a[k] || 0) + o[k]; return a; }, {});
+  const anticipadas = D.marcas.filter(m => m.anticipada).length;
+  const topF = D.prods.filter(p => p.faltante_u < 0).sort((a, b) => a.faltante_v - b.faltante_v || a.faltante_u - b.faltante_u).slice(0, 10);
+  const leyenda = `<div class="met-leg">${S.suc.map(s => `<span><i style="background:${colorSuc(s.id)}"></i>${h(s.nombre)}</span>`).join('')}</div>`;
+  return top + `
+  <p class="muted small" style="margin:0">Del ${fFecha(D.desde)} al ${fFecha(D.hasta)} · ${T.cierres} cierres registrados</p>
+  <div class="kpis">
+   <div class="kpi"><span class="muted">Venta (cinta)</span><b class="num">${money(T.venta)}</b><span class="muted">${T.vend.toLocaleString('es')} unidades vendidas</span></div>
+   <div class="kpi ${T.fv < 0 ? 'bad' : ''}"><span class="muted">Faltante</span><b class="num">${money(T.fv)}</b><span class="muted">${T.fu} unidades · sobrante ${moneyS(T.sv)}</span></div>
+   <div class="kpi ${T.envDif ? 'bad' : ''}"><span class="muted">Envíos que no cuadraron</span><b class="num">${T.envDif} / ${T.envios}</b><span class="muted">de los envíos recibidos</span></div>
+   <div class="kpi"><span class="muted">Horas trabajadas</span><b class="num">${Math.round(T.horas).toLocaleString('es')} h</b><span class="muted">${anticipadas} salida(s) antes de las 5:00 pm</span></div>
+  </div>
+  <section class="panel"><div class="panel-h"><h2>Venta por día</h2><span class="muted small">Total de la cinta de cada cierre</span></div>${leyenda}<div class="chart-box tall"><canvas id="chVentaDia" role="img" aria-label="Venta por día y sucursal"></canvas></div></section>
+  <div class="met-grid">
+   <section class="panel"><div class="panel-h"><h2>Venta por sucursal</h2></div><div class="chart-box"><canvas id="chVentaSuc" role="img" aria-label="Venta total por sucursal"></canvas></div></section>
+   <section class="panel"><div class="panel-h"><h2>Faltante por sucursal</h2><span class="muted small">en dinero, al costo</span></div><div class="chart-box"><canvas id="chFaltSuc" role="img" aria-label="Faltante por sucursal"></canvas></div></section>
+   <section class="panel"><div class="panel-h"><h2>Productos más vendidos</h2><span class="muted small">unidades</span></div><div class="chart-box"><canvas id="chTopProd" role="img" aria-label="Productos más vendidos"></canvas></div></section>
+   <section class="panel"><div class="panel-h"><h2>Horas trabajadas por sucursal</h2></div><div class="chart-box"><canvas id="chHoras" role="img" aria-label="Horas trabajadas por sucursal"></canvas></div></section>
+  </div>
+  <section class="panel"><div class="panel-h"><h2>Por sucursal</h2><span class="muted small">Los mismos números de las gráficas</span></div><div class="tbl-wrap"><table><thead><tr><th>Sucursal</th><th class="r">Venta</th><th class="r">Unidades</th><th class="r">Faltante u</th><th class="r">Faltante $</th><th class="r">Sobrante $</th><th class="r">Envíos con diferencia</th><th class="r">Horas</th></tr></thead><tbody>
+   ${S.suc.map(s => { const o = ps[s.id]; return `<tr><td><span class="met-dot" style="background:${colorSuc(s.id)}"></span><b>${h(s.nombre)}</b></td><td class="r">${money(o.venta)}</td><td class="r">${o.vend.toLocaleString('es')}</td><td class="r ${o.fu < 0 ? 'neg' : ''}">${o.fu || '<span class="muted">0</span>'}</td><td class="r ${o.fv < 0 ? 'neg' : ''}">${o.fv ? money(o.fv) : '<span class="muted">—</span>'}</td><td class="r ${o.sv > 0 ? 'pos' : ''}">${o.sv ? moneyS(o.sv) : '<span class="muted">—</span>'}</td><td class="r ${o.envDif ? 'neg' : ''}">${o.envDif} / ${o.envios}</td><td class="r">${fmtHoras(o.horas)}</td></tr>`; }).join('')}
+   <tr class="sub"><td>Total</td><td class="r">${money(T.venta)}</td><td class="r">${T.vend.toLocaleString('es')}</td><td class="r">${T.fu}</td><td class="r">${money(T.fv)}</td><td class="r">${moneyS(T.sv)}</td><td class="r">${T.envDif} / ${T.envios}</td><td class="r">${fmtHoras(T.horas)}</td></tr>
+  </tbody></table></div></section>
+  <section class="panel"><div class="panel-h"><h2>Productos con más faltante</h2></div><div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Vendidos</th><th class="r">Faltante u</th><th class="r">Faltante $</th></tr></thead><tbody>
+   ${topF.map(p => `<tr><td>${h(S.P[p.producto_id]?.nombre || 'Producto ' + p.producto_id)}</td><td class="r">${p.vendidos}</td><td class="r neg">${p.faltante_u}</td><td class="r neg">${money(+p.faltante_v)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin faltantes en este período.</td></tr>'}
+  </tbody></table></div></section>`;
+}
+async function dibujarMetricas() {
+  const M = S.met; if (!M.data || !$('chVentaDia')) return;
+  if (!window.Chart) { try { await cargarScript(CHART_LIB); } catch { const b = $('chVentaDia'); if (b) b.parentNode.innerHTML = '<div class="note">No se pudo cargar la librería de gráficas. Los números están en la tabla de abajo.</div>'; return; } if (S.view !== 'metricas') return; }
+  M.charts.forEach(c => c.destroy()); M.charts = [];
+  const css = getComputedStyle(document.documentElement); const tok = (n, d) => (css.getPropertyValue(n) || '').trim() || d;
+  const INK = tok('--ink', '#1D3A27'), MUTED = tok('--muted', '#6B6B6B'), LINE = tok('--line', '#E6E8E3');
+  const C = window.Chart; C.defaults.font.family = 'Montserrat, system-ui, sans-serif'; C.defaults.font.size = 12; C.defaults.color = MUTED; C.defaults.animation = false;
+  const D = M.data; const ps = resumenMetricas();
+  const tooltip = { backgroundColor: '#FFFFFF', titleColor: INK, bodyColor: INK, borderColor: LINE, borderWidth: 1, padding: 10, boxPadding: 4, usePointStyle: true };
+  const ejes = (fmt, horizontal) => ({ [horizontal ? 'x' : 'y']: { beginAtZero: true, grid: { color: LINE }, border: { display: false }, ticks: { callback: fmt, maxRotation: 0, autoSkip: true, maxTicksLimit: 6 } }, [horizontal ? 'y' : 'x']: { grid: { display: false }, border: { color: LINE }, ticks: horizontal ? { color: INK } : { color: MUTED, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } } });
+  const $fmt = v => '$' + Math.round(v).toLocaleString('es');
+  // 1) Venta por día por sucursal (líneas, un eje)
+  const fechas = []; for (let f = D.desde; f <= D.hasta; f = addDays(f, 1)) fechas.push(f);
+  const idx = {}; D.dias.forEach(r => { idx[r.sucursal_id + '|' + r.fecha] = +r.cinta || 0; });
+  M.charts.push(new C($('chVentaDia'), { type: 'line', data: { labels: fechas.map(f => fFecha(f)), datasets: S.suc.map(s => ({ label: s.nombre, data: fechas.map(f => idx[s.id + '|' + f] ?? null), borderColor: colorSuc(s.id), backgroundColor: colorSuc(s.id), borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12, tension: .25, spanGaps: true })) },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { display: false }, tooltip: { ...tooltip, itemSort: (a, b) => b.parsed.y - a.parsed.y, callbacks: { label: c => ` ${c.dataset.label}: ${money(c.parsed.y)}` } } }, scales: ejes($fmt, false) } }));
+  // barras por sucursal (color = sucursal)
+  const barSuc = (id, vals, fmt, lbl, fmtEje = fmt) => M.charts.push(new C($(id), { type: 'bar', data: { labels: S.suc.map(s => s.nombre), datasets: [{ label: lbl, data: vals, backgroundColor: S.suc.map(s => colorSuc(s.id)), borderRadius: 4, borderSkipped: 'start', maxBarThickness: 18 }] },
+    options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { ...tooltip, callbacks: { label: c => ` ${lbl}: ${fmt(c.parsed.x)}` } } }, scales: ejes(fmtEje, true) } }));
+  barSuc('chVentaSuc', S.suc.map(s => +ps[s.id].venta.toFixed(2)), v => money(v), 'Venta', $fmt);
+  barSuc('chFaltSuc', S.suc.map(s => +Math.abs(ps[s.id].fv).toFixed(2)), v => money(v), 'Faltante', $fmt);
+  barSuc('chHoras', S.suc.map(s => +ps[s.id].horas.toFixed(1)), v => Math.round(v) + ' h', 'Horas');
+  // productos más vendidos (una sola serie, sin leyenda)
+  const tp = D.prods.slice().sort((a, b) => b.vendidos - a.vendidos).slice(0, 10);
+  M.charts.push(new C($('chTopProd'), { type: 'bar', data: { labels: tp.map(p => S.P[p.producto_id]?.nombre || 'Producto ' + p.producto_id), datasets: [{ label: 'Vendidos', data: tp.map(p => p.vendidos), backgroundColor: INK, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 18 }] },
+    options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { ...tooltip, callbacks: { label: c => ` Vendidos: ${c.parsed.x.toLocaleString('es')}` } } }, scales: ejes(v => v.toLocaleString('es'), true) } }));
 }
 
 /* ---------- Equipo: empleados de sucursal, códigos y PIN ---------- */
@@ -668,9 +874,10 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { resumen: vResumen, ingreso: vIngreso, paquetes: vPaquetes, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, equipo: vEquipo, asistencia: vAsistencia };
-  const groups = NAV[S.perfil.rol];
-  const counts = { distribucion: S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 && !envioHoy(s.id)).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1 };
+  const views = { resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, equipo: vEquipo, asistencia: vAsistencia };
+  const groups = NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
+  const counts = { armado: S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 && !envioHoy(s.id)).length, envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
+    ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1 };
   const label = groups.flatMap(g => g[1]).find(x => x[0] === S.view)?.[1] || ''; const grp = groups.find(g => g[1].some(x => x[0] === S.view))?.[0] || '';
   const vacio = !S.suc.length;
   return `<div class="shell">
@@ -714,15 +921,22 @@ async function cargarTablet() {
     const cats = await q(sb.from('categorias').select('*').order('orden'));
     S.cats = cats; store.set('cats', cats);
     S.t.prods = prods; S.t.personal = personal.map(p => p.nombre); S.t.cerrado = cierre;
-    const pendientes = new Set(S.t.queue.filter(x => x.tipo === 'rec').map(x => x.args.p_envio));
+    const pendientes = new Set(S.t.queue.filter(x => x.tipo === 'rec' || x.tipo === 'rc').map(x => x.args.p_envio));
     S.t.envios = envios.filter(e => !pendientes.has(e.id));
     store.set('prods', prods); store.set('personal', S.t.personal); store.set('envios', S.t.envios);
+    // Guarda qué productos trae cada envío (sin cantidades) para poder recibir aunque se vaya el internet
+    const cache = store.get('envItems', {}); const nuevo = {};
+    await Promise.all(S.t.envios.filter(e => !e.paquetes?.length).map(async e => {
+      if (cache[e.id]) { nuevo[e.id] = cache[e.id]; return; }
+      const r = await sb.rpc('envio_para_recibir', { p_codigo: e.codigo }); if (!r.error) nuevo[e.id] = (r.data || []).map(x => x.producto_id);
+    }));
+    store.set('envItems', nuevo);
     const rel = await sb.rpc('productos_de_mi_sucursal');
     if (!rel.error) { S.t.relevantes = (rel.data || []).map(r => r.producto_id); store.set('relevantes', S.t.relevantes); }
     S.t.online = true;
   } catch (e) { if (!esRed(e)) toast('Error al cargar: ' + h(errMsg(e))); S.cats = store.get('cats', S.cats); }
   if (!S.cats.length) S.cats = store.get('cats', []);
-  if (S.t.view !== 'scan') render(); else renderNet();
+  if (!['scan', 'qr', 'rc'].includes(S.t.view)) render(); else renderNet();
 }
 const tProd = id => S.t.prods.find(p => p.id === id) || S.P[id] || { nombre: 'Producto ' + id, categoria_id: 'var' };
 function tHome() {
@@ -730,14 +944,58 @@ function tHome() {
   return `<div><span class="eyebrow">${fechaLarga()}</span><h1>¿Qué va a hacer?</h1></div>
   <button class="big asis-big" data-act="asIr"><span class="ico">${ICON.asistencia}</span><b>Marcar entrada / salida</b><span class="muted" style="font-size:16px">Con su código personal y una foto.</span></button>
   <div class="big-actions">
-   <button class="big" data-act="tview" data-v="recibir"><span class="ico">${ICON.scan}</span><b>Recibir envío</b><span class="muted" style="font-size:16px">Escanee cada paquete que llegó de oficina central.</span>${pend ? `<span class="badge">${pend} por recibir</span>` : ''}</button>
+   <button class="big" data-act="tview" data-v="recibir"><span class="ico">${ICON.scan}</span><b>Recibir envío</b><span class="muted" style="font-size:16px">Escanee el QR del envío y cuente lo que llegó.</span>${pend ? `<span class="badge">${pend} por recibir</span>` : ''}</button>
    <button class="big" data-act="${c ? (puedeCorregir() ? 'cdCorregir' : 'nada') : 'tview'}" data-v="cierre" ${c && !puedeCorregir() ? 'disabled' : ''}><span class="ico">${ICON.cierre}</span><b>Cierre del día</b><span class="muted" style="font-size:16px">${c ? 'Ya cerró hoy: ' + h(c.firmado_por) + ' a las ' + fHora(c.cerrado_en) + (puedeCorregir() ? '. Toque para corregir (hasta 15 min después).' : '') : 'Foto de la cinta, contar lo que queda y firmar. 3 pasos.'}</span>${c ? '<span class="badge" style="background:var(--olive)">Hecho</span>' : ''}</button>
   </div>
-  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
+  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
 }
 function tRecibir() {
-  return `<button class="back" data-act="tview" data-v="home">← Inicio</button><div class="row" style="justify-content:space-between"><h1>Envíos por recibir</h1><button class="btn" data-act="tReload">Actualizar</button></div>
-  ${S.t.envios.map(e => `<button class="env-card" data-act="startScan" data-v="${e.id}"><span class="ico" style="width:52px;height:52px;display:grid;place-items:center">${ICON.box}</span><span style="display:flex;flex-direction:column"><b>${e.codigo}</b><span class="muted">${e.entregado_en ? `Lo dejó ${h(e.entregado_por)} a las ${fHora(e.entregado_en)}` : `En camino · salió ${fHora(e.salio_en)}`} · ${e.paquetes.length} paquetes</span></span><span class="tbtn primary" style="margin-left:auto;display:inline-flex;align-items:center">Escanear</span></button>`).join('') || `<div class="note" style="font-size:17px">No hay envíos en camino para esta sucursal. Cuando oficina central despache uno, aparecerá aquí.</div>`}`;
+  const viejo = e => e.paquetes?.length > 0;
+  return `<button class="back" data-act="tview" data-v="home">← Inicio</button><div class="row" style="justify-content:space-between"><h1>Recibir envío</h1><button class="btn" data-act="tReload">Actualizar</button></div>
+  <button class="big asis-big" data-act="tview" data-v="qr"><span class="ico">${ICON.qr}</span><b>Escanear QR del envío</b><span class="muted" style="font-size:16px">Pídale al repartidor que le muestre el código en su celular.</span></button>
+  <h3 style="margin:8px 0 0">En camino a esta sucursal</h3>
+  ${S.t.envios.map(e => `<button class="env-card" data-act="${viejo(e) ? 'startScan' : 'rcAbrir'}" data-v="${viejo(e) ? e.id : e.codigo}"><span class="ico" style="width:52px;height:52px;display:grid;place-items:center">${ICON.box}</span><span style="display:flex;flex-direction:column"><b>${e.codigo}</b><span class="muted">${e.entregado_en ? `Lo dejó ${h(e.entregado_por)} a las ${fHora(e.entregado_en)}` : `En camino · salió ${fHora(e.salio_en)}`}${viejo(e) ? ' · ' + e.paquetes.length + ' paquetes' : ''}</span></span><span class="tbtn primary" style="margin-left:auto;display:inline-flex;align-items:center">${viejo(e) ? 'Escanear' : 'Recibir'}</span></button>`).join('') || `<div class="note" style="font-size:17px">No hay envíos en camino para esta sucursal. Cuando salga uno de bodega, aparecerá aquí.</div>`}`;
+}
+/* ---------- Recepción por QR: se escanea el código del envío y se cuenta lo que llegó, sin ver lo que se envió ---------- */
+function tQr() {
+  return `<button class="back" data-act="tview" data-v="recibir">← Envíos</button><h1>Escanee el QR del envío</h1>
+  <div class="scan-grid"><div class="stack"><div class="cam" id="cam"><div class="frame"><div class="laser"></div></div><div class="cap" id="camcap">Iniciando cámara…</div></div></div>
+   <div class="stack"><div id="scanmsg">${S.t.qrMsg ? `<div class="flash ${S.t.qrMsg.k}">${S.t.qrMsg.t}</div>` : ''}</div>
+    <p class="muted" style="font-size:16px;margin:0">Apunte la cámara al código QR que le muestra el repartidor. Si no lo lee, escriba el código del envío:</p>
+    <div class="row"><input id="qrcode" class="mono" placeholder="ENV-0123" style="flex:1;min-width:0;height:52px;font-size:18px;text-transform:uppercase" autocomplete="off"><button class="tbtn primary" data-act="qrManual">Abrir</button></div></div></div>`;
+}
+function rcProgreso() {
+  const rc = S.t.rc; if (!rc) return; const listos = rc.pids.filter(pid => rc.cnt[pid] !== undefined && rc.cnt[pid] !== '').length;
+  const p = $('rcprog'); if (p) p.textContent = `${listos} de ${rc.pids.length}`;
+  const f = $('rcfalta'); if (f) f.textContent = listos < rc.pids.length ? 'Faltan ' + (rc.pids.length - listos) + ' por contar' : 'Todo contado';
+  const b = $('rcbtn'); if (b) b.disabled = listos < rc.pids.length;
+}
+function onQr(raw) {
+  const m = String(raw || '').toUpperCase().match(/ENV-?\d+/); if (!m) { S.t.qrMsg = { k: 'bad', t: 'Ese código no es de un envío de Green &amp; Red.' }; const el = $('scanmsg'); if (el) el.innerHTML = `<div class="flash bad">${S.t.qrMsg.t}</div>`; return; }
+  const cod = m[0].includes('-') ? m[0] : m[0].replace('ENV', 'ENV-');
+  if (cod === ultimoCodigo.c && Date.now() - ultimoCodigo.t < 4000) return; ultimoCodigo = { c: cod, t: Date.now() };
+  if (navigator.vibrate) navigator.vibrate(60);
+  abrirRecepcion(cod);
+}
+async function abrirRecepcion(codigo) {
+  codigo = String(codigo || '').trim().toUpperCase(); if (!codigo) return;
+  const e = S.t.envios.find(x => x.codigo === codigo);
+  if (e?.paquetes?.length) { S.t.scan = { envio: e.id, scanned: [], damaged: [], msg: null }; S.t.view = 'scan'; render(); return; }
+  let pids = null, err = '';
+  try { const r = await q(sb.rpc('envio_para_recibir', { p_codigo: codigo })); pids = r.map(x => x.producto_id); if (r[0]) { const c = store.get('envItems', {}); c[r[0].id] = pids; store.set('envItems', c); } if (!e && r[0]) S.t.envios.push({ id: r[0].id, codigo }); }
+  catch (x) { if (esRed(x) && e) pids = store.get('envItems', {})[e.id] || null; else err = errMsg(x); if (esRed(x)) S.t.online = false; }
+  if (!pids) { S.t.qrMsg = { k: 'bad', t: h(err || 'Sin internet y este envío no estaba guardado en la tablet. Conéctese e intente de nuevo.') }; if (S.t.view !== 'qr') S.t.view = 'qr'; render(); return; }
+  const id = e?.id || S.t.envios.find(x => x.codigo === codigo)?.id;
+  S.t.qrMsg = null; S.t.rc = { envio: id, codigo, pids, cnt: {} }; S.t.view = 'rc'; render();
+}
+function tRc() {
+  const rc = S.t.rc; if (!rc) { S.t.view = 'recibir'; return tRecibir(); }
+  const listos = rc.pids.filter(pid => rc.cnt[pid] !== undefined && rc.cnt[pid] !== '').length;
+  return `<button class="back" data-act="tview" data-v="recibir">← Envíos</button>
+  <div class="row" style="justify-content:space-between"><h1>Recibiendo ${h(rc.codigo)}</h1><b id="rcprog" style="font-size:20px">${listos} de ${rc.pids.length}</b></div>
+  <p class="muted" style="font-size:16px;margin:0">Cuente cuántas unidades llegaron de cada producto y escríbalo. Si no llegó, toque <b>No llegó</b>.</p>
+  <div class="rc-list">${rc.pids.map(pid => { const p = tProd(pid); return `<div class="rc-row"><span class="thumb c-${p.categoria_id}">${h(initials(p.nombre))}</span><span class="nm">${h(p.nombre)}</span><button class="tbtn ghost rc-cero" data-act="rcCero" data-v="${pid}">No llegó</button><input class="rc-in" data-rc="${pid}" inputmode="numeric" value="${h(rc.cnt[pid] ?? '')}" placeholder="?" aria-label="Unidades de ${h(p.nombre)} que llegaron"></div>`; }).join('') || '<div class="note">Este envío no tiene productos.</div>'}</div>
+  <div class="sticky-foot"><span class="muted" id="rcfalta">${listos < rc.pids.length ? 'Faltan ' + (rc.pids.length - listos) + ' por contar' : 'Todo contado'}</span><button class="tbtn primary" data-act="rcAprobar" id="rcbtn" style="margin-left:auto" ${listos < rc.pids.length ? 'disabled' : ''}>Aprobar con mi PIN</button></div>`;
 }
 function tScan() {
   const sc = S.t.scan; const e = S.t.envios.find(x => x.id === sc.envio); if (!e) { S.t.view = 'recibir'; return tRecibir(); }
@@ -766,6 +1024,7 @@ function renderScanParts() {
 }
 let ultimoCodigo = { c: '', t: 0 };
 function onScan(raw) {
+  if (S.t.view === 'qr') return onQr(raw);
   const code = String(raw || '').trim().toUpperCase(); const sc = S.t.scan; if (!sc || !code) return;
   if (code === ultimoCodigo.c && Date.now() - ultimoCodigo.t < 2500) return; ultimoCodigo = { c: code, t: Date.now() };
   const e = S.t.envios.find(x => x.id === sc.envio); const pk = e.paquetes.find(x => x.codigo === code);
@@ -781,7 +1040,7 @@ async function iniciarCam() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
     const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = stream; box.prepend(v); await v.play();
-    CAM = { stream, v, timer: null, reader: null }; if (cap) cap.textContent = 'Apunte la cámara a la etiqueta';
+    CAM = { stream, v, timer: null, reader: null }; if (cap) cap.textContent = S.t.view === 'qr' ? 'Apunte la cámara al código QR' : 'Apunte la cámara a la etiqueta';
     if ('BarcodeDetector' in window) {
       const det = new window.BarcodeDetector({ formats: ['code_128', 'qr_code', 'ean_13', 'code_39'] });
       const tick = async () => { if (!CAM) return; try { const r = await det.detect(v); if (r[0]) onScan(r[0].rawValue); } catch { } CAM.timer = setTimeout(tick, 200); }; tick();
@@ -791,7 +1050,7 @@ async function iniciarCam() {
       reader.decodeFromVideoElementContinuously(v, res => { if (res) onScan(res.getText()); });
     }
   } catch (e) {
-    box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara en el navegador y vuelva a intentar.' : h(errMsg(e))}</span><span>Puede escribir el código abajo.</span><button class="tbtn" data-act="camRetry">Reintentar</button></div>`;
+    box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara en el navegador y vuelva a intentar.' : h(errMsg(e))}</span><span>Puede escribir el código ${S.t.view === 'qr' ? 'a la derecha' : 'abajo'}.</span><button class="tbtn" data-act="camRetry">Reintentar</button></div>`;
   }
 }
 function pararCam() { if (!CAM) return; clearTimeout(CAM.timer); try { CAM.reader?.reset(); } catch { } CAM.stream.getTracks().forEach(t => t.stop()); CAM = null; }
@@ -927,7 +1186,7 @@ async function leerCinta() {
 }
 
 function tablet() {
-  const views = { home: tHome, recibir: tRecibir, scan: tScan, cierre: tCierre, hecho: tHecho, asis: tAsis };
+  const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis };
   return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span><span class="proto">Demo</span><div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
   <div class="tab-stage"><div class="device"><div class="t-top"><span class="who">${h(sucNombre(S.perfil?.sucursal_id) || S.perfil?.nombre)}</span><span class="sub">Tablet de sucursal</span><span class="net ${S.t.online ? '' : 'off'}" id="net"></span></div>
   <div class="t-body">${views[S.t.view]()}</div></div>
@@ -1021,6 +1280,7 @@ function renderModal() {
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
   if (m.tipo === 'confirm') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2><p class="muted" style="margin:0">${m.texto}</p>${m.err ? `<div class="err">${h(m.err)}</div>` : ''}<div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cancelar</button><button class="btn ${m.peligro ? 'danger' : 'primary'}" data-act="mOk" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : h(m.okLabel)}</button></div></div></div>`; return; }
   el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2>
+   ${m.aviso ? `<div class="flash warn">${h(m.aviso)}</div>` : ''}
    <div class="field"><label>¿Quién es?</label><div class="users">${S.t.personal.map(u => `<button data-act="fUser" data-v="${h(u)}" aria-pressed="${m.user === u}">${h(u)}</button>`).join('') || '<span class="muted">No hay personal cargado. Conéctese a internet una vez.</span>'}</div></div>
    ${pinPad('fpin', 4, m.pin.length, 'PIN de 4 dígitos', m.busy)}${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
    <button class="btn" data-act="mCancel">Cancelar</button></div></div>`;
@@ -1044,7 +1304,8 @@ function imprimir(paquetes) {
 
 /* =================== render =================== */
 function render() {
-  if (S.mode !== 'tablet' || S.t.view !== 'scan') pararCam();
+  if (S.mode !== 'tablet' || (S.t.view !== 'scan' && S.t.view !== 'qr')) pararCam();
+  if (S.met.charts.length && (S.mode !== 'office' || S.view !== 'metricas')) { S.met.charts.forEach(c => c.destroy()); S.met.charts = []; }
   if (S.mode !== 'tablet' || S.t.view !== 'asis' || S.t.as?.paso !== 'foto' || S.t.as?.foto) pararSelfie();
   const app = $('app');
   if (S.mode === 'boot') app.innerHTML = '<div class="boot">Cargando…</div>';
@@ -1053,7 +1314,9 @@ function render() {
   else app.innerHTML = tablet();
   if (window.JsBarcode) document.querySelectorAll('#app svg[data-code]').forEach(s => { try { JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2, background: '#ffffff', lineColor: '#111111' }); } catch { } });
   renderModal();
-  if (S.mode === 'tablet') { renderNet(); if (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) { renderScanParts(); iniciarCam(); } if (S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) iniciarSelfie(); }
+  if (CAM && !CAM.v.isConnected) pararCam();
+  if (S.mode === 'office' && S.view === 'metricas') dibujarMetricas();
+  if (S.mode === 'tablet') { renderNet(); if (S.t.view === 'qr') iniciarCam(); if (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) { renderScanParts(); iniciarCam(); } if (S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) iniciarSelfie(); }
 }
 
 /* =================== acciones =================== */
@@ -1068,16 +1331,32 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': S.view = v; S.modal = null; window.scrollTo(0, 0); if (v === 'semana') { S.sem.rows = null; } break;
+      case 'view': S.view = v; S.modal = null; window.scrollTo(0, 0); if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'closeIng': {
         const items = Object.entries(S.ing.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, unidades: +n }));
-        const prov = S.provs.find(p => p.id === +S.ing.prov);
-        confirmar('Cerrar ingreso', `${items.length} productos, ${sum(items.map(i => i.unidades))} unidades de <b>${h(prov?.nombre)}</b>. Queda registrado a nombre de ${h(S.perfil.nombre)}.`, 'Cerrar ingreso', async () => {
-          await rpc('cerrar_ingreso', { p_proveedor: +S.ing.prov, p_items: items }); S.ing.qty = {}; toast('Ingreso cerrado. Bodega actualizada.'); await cargarOficina(); });
+        const comp = S.compras.find(c => c.id === +S.ing.compra); const provId = comp ? comp.proveedor_id : +S.ing.prov;
+        const prov = S.provs.find(p => p.id === provId);
+        let aviso = '';
+        if (comp) { const rec = recibidoCompra(comp); const falta = comp.compra_items.filter(i => (rec[i.producto_id] || 0) + (+S.ing.qty[i.producto_id] || 0) < i.cantidad);
+          if (falta.length) aviso = `<br><br><span class="neg">Quedan pendientes ${falta.length} producto(s) del pedido ${h(comp.codigo)}: ${falta.slice(0, 5).map(i => h(S.P[i.producto_id]?.nombre)).join(', ')}${falta.length > 5 ? '…' : ''}.</span>`; }
+        confirmar('Cerrar ingreso', `${items.length} productos, ${sum(items.map(i => i.unidades))} unidades de <b>${h(prov?.nombre)}</b>${comp ? ' (pedido ' + h(comp.codigo) + ')' : ''}. Queda registrado a nombre de ${h(S.perfil.nombre)}.${aviso}`, 'Cerrar ingreso', async () => {
+          await rpc('cerrar_ingreso', comp ? { p_proveedor: provId, p_items: items, p_compra: comp.id } : { p_proveedor: provId, p_items: items }); S.ing.qty = {}; S.ing.compra = ''; toast('Ingreso cerrado. Bodega actualizada.'); await cargarOficina(); });
         return;
       }
+      case 'occat': S.oc.cat = v; S.oc.buscar = ''; break;
+      case 'ocVer': S.ocAbierta = S.ocAbierta === +v ? null : +v; break;
+      case 'ocRecibir': S.ing.compra = String(v); S.ing.qty = {}; S.ing.buscar = ''; S.view = 'ingreso'; window.scrollTo(0, 0); break;
+      case 'ocCancelar': { const c = S.compras.find(x => x.id === +v);
+        confirmar('Cancelar ' + c.codigo, `El pedido a <b>${h(c.proveedores?.nombre)}</b> queda cancelado y ya no aparece en Ingreso a bodega.`, 'Cancelar pedido', async () => {
+          await q(sb.from('compras').update({ estado: 'cancelada' }).eq('id', c.id)); toast(h(c.codigo) + ' cancelado.'); await cargarOficina(); }, true); return; }
+      case 'ocCrear': { const O = S.oc; const items = Object.entries(O.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, cantidad: +n }));
+        const prov = S.provs.find(p => p.id === +O.prov);
+        confirmar('Guardar pedido', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades a <b>${h(prov?.nombre)}</b>${O.esperada ? ', llega el ' + fFecha(O.esperada) : ''}.`, 'Guardar pedido', async () => {
+          const cod = await rpc('crear_compra', { p_proveedor: +O.prov, p_fecha_esperada: O.esperada || null, p_nota: O.nota || '', p_items: items });
+          S.oc = { ...S.oc, qty: {}, nota: '', esperada: '', buscar: '' }; toast(h(cod) + ' guardado.'); await cargarOficina(); });
+        return; }
       case 'genPk': {
         const p = S.P[S.pk.pid]; const n = +S.pk.n;
         confirmar('Armar paquetes', `${n} paquetes de <b>${h(p.nombre)}</b> (${n * p.por_paquete} unidades). Después podrá imprimir las etiquetas.`, 'Armar', async () => {
@@ -1093,10 +1372,20 @@ document.addEventListener('click', async ev => {
         if (!pk) toast('Ese código no está en bodega (no existe o ya salió).'); else if (S.env.codes.includes(c)) toast('Ese paquete ya está en este envío.'); else S.env.codes.push(c); break; }
       case 'despachar': confirmar('Despachar envío extra', `${S.env.codes.length} paquetes a <b>${h(sucNombre(S.env.suc))}</b>. Sale de bodega a nombre de ${h(S.perfil.nombre)}.`, 'Despachar', async () => {
         const cod = await rpc('despachar', { p_sucursal: S.env.suc, p_codigos: S.env.codes, p_origen: 'extra' }); S.env.codes = []; toast(`${cod} en camino. Ya aparece en la tablet de la sucursal.`); await cargarOficina(); }); return;
-      case 'dDesp': confirmar('Despachar a ' + sucNombre(v), `Sale de bodega el pedido base: ${pedidoTxt(v)}.`, 'Despachar', async () => {
-        const cod = await rpc('despachar_plan', { p_sucursal: v }); toast(`${cod} salió hacia ${h(sucNombre(v))}`); await cargarOficina(); }); return;
       case 'dtab': S.dist.tab = v; break;
-      case 'dfecha': S.dist.fecha = v; break;
+      case 'setFecha': setKey(b.dataset.k, v); if (b.dataset.k !== 'envF') asegurarPedidos(v); break;
+      case 'irArmar': S.arm.fecha = v; S.view = 'armado'; asegurarPedidos(v); window.scrollTo(0, 0); break;
+      case 'irDist': S.dist.fecha = v; S.dist.tab = 'pedido'; S.view = 'distribucion'; asegurarPedidos(v); window.scrollTo(0, 0); break;
+      case 'irEnvios': S.envF = v; S.view = 'envios'; window.scrollTo(0, 0); break;
+      case 'armAbrir': S.arm.abierta = v; break;
+      case 'armCerrar': S.arm.abierta = null; break;
+      case 'armListo': { const su = v; const F = S.arm.fecha;
+        const items = Object.keys(S.pedidos[F]?.[su] || {}).map(pid => ({ producto_id: +pid, cantidad: +(S.arm.qty[su]?.[pid] ?? 0) || 0 })).filter(i => i.cantidad > 0);
+        const cambios = Object.entries(S.pedidos[F]?.[su] || {}).filter(([pid, n]) => (+(S.arm.qty[su]?.[pid] ?? n) || 0) !== n).length;
+        confirmar('Envío de ' + sucNombre(su) + ' armado', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades para el ${fFecha(F)}. Queda a nombre de ${h(S.perfil.nombre)}.${cambios ? `<br><br><span class="neg">${cambios} producto(s) van con una cantidad distinta a la distribución.</span>` : ''} La comida de cocina queda registrada como producción.`, 'Envío armado', async () => {
+          const cod = await rpc('armar_envio', { p_sucursal: su, p_fecha: F, p_items: items });
+          delete S.arm.qty[su]; delete S.arm.chk[su]; S.arm.abierta = null; toast(`${h(cod)} armado. Cuando salga, márquelo en Envíos.`); await cargarOficina(); });
+        return; }
       case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
       case 'hojaCocina': hojaCocina(); return;
       case 'printEnv': { const e = S.envios.find(x => x.id === +v); if (!e) return;
@@ -1106,8 +1395,8 @@ document.addEventListener('click', async ev => {
         renderModal(); dibujarCodigos(); return; }
       case 'printEnvGo': { const e = S.envios.find(x => x.id === +v); if (e) imprimir(e.paquetes); return; }
       case 'anularEnv': { const e = S.envios.find(x => x.id === +v); if (!e) return;
-        confirmar('Anular ' + e.codigo, `El envío a <b>${h(sucNombre(e.sucursal_id))}</b> se cancela y sus ${e.paquetes.length} paquete(s) regresan a bodega. Úselo si se despachó por error o dos veces. Queda registrado en la actividad. Después puede volver a despachar el pedido.`, 'Anular envío', async () => {
-          await rpc('anular_envio', { p_codigo: e.codigo, p_motivo: 'Anulado desde Despacho' }); toast(e.codigo + ' anulado. Los paquetes regresaron a bodega.'); await cargarOficina(); }, true); return; }
+        confirmar('Anular ' + e.codigo, `El envío a <b>${h(sucNombre(e.sucursal_id))}</b> se cancela y lo armado regresa a bodega. Úselo si se armó por error o dos veces. Queda registrado en la actividad. Después se puede volver a armar.`, 'Anular envío', async () => {
+          await rpc('anular_envio', { p_codigo: e.codigo, p_motivo: 'Anulado desde Envíos' }); toast(e.codigo + ' anulado. Los paquetes regresaron a bodega.'); await cargarOficina(); }, true); return; }
       case 'llenarBase': { if (!S.dist.disponible) { toast('Falta correr el SQL 06 en Supabase.'); return; }
         const F = S.dist.fecha; const dia = diaSemana(F); const filas = [];
         for (const su of S.suc) { const pl = S.plan[su.id]; const toca = pl.days.includes(dia);
@@ -1118,14 +1407,9 @@ document.addEventListener('click', async ev => {
             pedidoDe(F, su.id)[pid] = u; filas.push({ fecha: F, sucursal_id: su.id, producto_id: +pid, unidades: u }); } }
         if (filas.length) await q(sb.from('pedidos_dia').upsert(filas));
         toast(filas.length ? 'Se llenaron ' + filas.length + ' casillas con el pedido base. Ajuste lo que haga falta.' : 'Ya estaba todo lleno.'); break; }
-      case 'dDespPed': { const su = v; const n = pedidoUnidades(hoy(), su);
-        confirmar('Despachar a ' + sucNombre(su), 'Sale el pedido del día: ' + n + ' unidades. Se arman los paquetes con las cantidades exactas y la comida de cocina queda registrada como producción.', 'Despachar', async () => {
-          const cod = await rpc('despachar_pedido', { p_sucursal: su, p_fecha: hoy() }); await cargarOficina();
-          const e = S.envios.find(x => x.codigo === cod);
-          setTimeout(() => { S.modal = { tipo: 'info', titulo: 'Envío ' + cod + ' listo', html: `<p style="margin:0">Salió de bodega hacia <b>${h(sucNombre(su))}</b> con ${e ? e.paquetes.length : ''} paquete(s).</p>
-            <ol class="muted" style="margin:0;padding-left:20px;line-height:1.7"><li>Imprima las etiquetas y péguelas en cada paquete o bandeja.</li><li>Lleve el envío a la sucursal y toque <b>Marcar entregado</b>.</li><li>La sucursal lo recibe escaneando las etiquetas con la tablet.</li></ol>
-            <div class="row" style="justify-content:flex-end">${e ? `<button class="btn primary" data-act="printEnv" data-v="${e.id}">Imprimir etiquetas</button>` : ''}<button class="btn" data-act="mCancel">Listo</button></div>` }; renderModal(); }, 0);
-        }); return; }
+      case 'salirEnv': { const e = S.envios.find(x => x.id === +v); confirmar('Sale ' + e.codigo, `El envío sale de bodega hacia <b>${h(sucNombre(e.sucursal_id))}</b> a nombre de ${h(S.perfil.nombre)}. Desde ahora la sucursal lo puede recibir.`, 'Salió', async () => {
+        await rpc('salir_envio', { p_envio: e.id }); toast(h(e.codigo) + ' en camino. Al llegar, muestre el QR a la sucursal.'); await cargarOficina(); }); return; }
+      case 'qrEnv': await mostrarQR(+v); return;
       case 'dEntr': { const e = S.envios.find(x => x.id === +v); confirmar('Marcar entregado', `${e.codigo} quedó en ${h(sucNombre(e.sucursal_id))}. Después la sucursal debe escanear los paquetes.`, 'Entregado', async () => {
         await rpc('marcar_entregado', { p_envio: +v }); toast('Entrega registrada.'); await cargarOficina(); }); return; }
       case 'pday': { const s = b.dataset.s, d = +v; const on = S.plan[s].days.includes(d);
@@ -1164,10 +1448,23 @@ document.addEventListener('click', async ev => {
       case 'fpin': { const m = S.modal; if (m.busy) return; m.pin += v; if (m.pin.length >= 4) { await correrModal(); return; } renderModal(); return; }
       case 'fpinDel': S.modal.pin = S.modal.pin.slice(0, -1); renderModal(); return;
       /* tablet */
-      case 'tview': S.t.view = v; if (v === 'cierre' && !S.t.cd) S.t.cd = nuevoCd(); if (v === 'recibir') cargarTablet(); break;
+      case 'tview': S.t.view = v; if (v === 'cierre' && !S.t.cd) S.t.cd = nuevoCd(); if (v === 'recibir') cargarTablet(); if (v === 'qr') { S.t.qrMsg = null; ultimoCodigo = { c: '', t: 0 }; } break;
       case 'tReload': await cargarTablet(); return;
       case 'sync': S.t.queue.forEach(x => delete x.error); await flushQueue(); return;
       case 'startScan': S.t.scan = { envio: +v, scanned: [], damaged: [], msg: null }; S.t.view = 'scan'; break;
+      case 'rcAbrir': await abrirRecepcion(v); return;
+      case 'qrManual': { const c = $('qrcode')?.value || ''; if (!c.trim()) return; await abrirRecepcion(/^\d+$/.test(c.trim()) ? 'ENV-' + c.trim() : c); return; }
+      case 'rcCero': { S.t.rc.cnt[v] = '0'; const i = document.querySelector(`[data-rc="${v}"]`); if (i) i.value = '0'; rcProgreso(); return; }
+      case 'rcAprobar': { const rc = S.t.rc;
+        const sumario = rc.pids.filter(pid => +rc.cnt[pid] === 0).map(pid => tProd(pid).nombre);
+        pedirFirma('Aprobar recepción de ' + rc.codigo, async m => {
+          const item = { tipo: 'rc', rpc: 'recibir_envio_conteo', codigo: rc.codigo, args: { p_envio: rc.envio, p_items: rc.pids.map(pid => ({ producto_id: pid, recibido: +rc.cnt[pid] || 0 })), p_firma: m.user, p_pin: m.pin, p_en: new Date().toISOString() } };
+          try { const r = await ejecutar(item); toast(r === 'con_diferencia' ? 'Recepción guardada. Oficina central revisará lo que no cuadró.' : 'Recepción aprobada. Oficina central ya la ve.'); }
+          catch (err) { if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: la recepción quedó guardada en la tablet y se enviará sola.'); }
+          S.t.envios = S.t.envios.filter(x => x.id !== rc.envio); store.set('envios', S.t.envios); S.t.rc = null; S.t.view = 'home';
+        });
+        if (sumario.length) { S.modal.titulo = 'Aprobar recepción de ' + rc.codigo; S.modal.aviso = `No llegó: ${sumario.join(', ')}`; renderModal(); }
+        return; }
       case 'manScan': onScan($('mancode')?.value); if ($('mancode')) $('mancode').value = ''; return;
       case 'dmg': { const sc = S.t.scan; const i = sc.damaged.indexOf(v); i >= 0 ? sc.damaged.splice(i, 1) : sc.damaged.push(v); renderScanParts(); return; }
       case 'finishScan': S.t.scan.confirm = true; break;
@@ -1199,9 +1496,16 @@ document.addEventListener('click', async ev => {
         if (x.codigo.length === 5) { await asBuscar(); return; } break; }
       case 'asFoto': if (!SELFIE) { toast('La cámara no está abierta. Toque Reintentar o use la cámara del teléfono.'); return; } tomarSelfie(); return;
       case 'camRetry': pararSelfie(); pararCam(); render(); return;
-      case 'asRepetir': S.t.as.foto = null; break;
+      case 'asRepetir': S.t.as.foto = null; S.t.as.item = null; break;
+      case 'asMotivo': S.t.as.motivoDet = $('asdet')?.value || ''; S.t.as.motivoTipo = v; S.t.as.err = ''; break;
+      case 'asMotivoIr': S.t.as.paso = 'motivo'; S.t.as.err = ''; break;
+      case 'asMotivoOk': { const x = S.t.as; const det = ($('asdet')?.value || '').trim(); x.motivoDet = det;
+        if (!x.motivoTipo) { x.err = 'Elija el motivo.'; break; }
+        if (x.motivoTipo === 'Otro' && !det) { x.err = 'Escriba el motivo.'; break; }
+        x.motivo = x.motivoTipo === 'Otro' ? det : x.motivoTipo + (det ? ': ' + det : ''); x.err = ''; x.paso = 'foto'; break; }
       case 'asGuardar': await asGuardar(); return;
       case 'asPer': S.asis.periodo = v; S.asis.rows = null; break;
+      case 'metDias': S.met.dias = +v; S.met.data = null; S.met.err = ''; break;
       case 'asSuc': S.asis.suc = v; break;
       case 'empNuevo': { const nom = $('empnom')?.value || '', suc = $('empsuc')?.value, pue = $('emppue')?.value || '';
         if (!nom.trim()) { toast('Escriba el nombre del empleado.'); return; }
@@ -1256,18 +1560,22 @@ function despues(k) {
     const go = $('cdgo'); if (go) { go.disabled = done < prods.length; go.textContent = done < prods.length ? `Faltan ${prods.length - done} por contar` : 'Revisar y cerrar'; }
     document.querySelectorAll('[data-act="cdcat"]').forEach(c => { const ps = prods.filter(p => p.categoria_id === c.dataset.v); c.textContent = `${S.cats.find(x => x.id === c.dataset.v)?.nombre} · ${ps.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length}/${ps.length}`; }); }
   if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; $('ingbtn').disabled = !tot; }
+  if (k.startsWith('oc.qty')) { const el = Object.entries(S.oc.qty).filter(([, n]) => +n > 0); const est = sum(el.map(([pid, n]) => +n * (S.costos[pid] || 0)));
+    const t = $('octot'); if (t) t.textContent = `${el.length} productos · ${sum(el.map(([, n]) => +n))} unidades${est ? ' · aprox. ' + money(est) : ''}`; const b = $('ocbtn'); if (b) b.disabled = !el.length; }
+  if (k.startsWith('arm.qty')) { const [, , su] = k.split('.'); const t = $('armtot-' + su); if (t) t.textContent = sum(Object.values(S.arm.qty[su] || {}).map(x => +x || 0)) + ' unidades'; }
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
   if (ev.target.dataset.buscar) {
     const t = ev.target.dataset.buscar, v = ev.target.value, id = ev.target.id, pos = ev.target.selectionStart;
     if (t === 'cdet') { const box = $('det-tabla'); if (box && S.modal?.det) box.innerHTML = detalleFilas(S.modal.det.filter(r => r.tenia || r.entro || r.vendio || r.contado), v); return; }
-    if (t === 'cd') S.t.cd.buscar = v; else if (t === 'ing') S.ing.buscar = v; else if (t === 'dist') S.dist.buscar = v; else if (t === 'prod') S.pbuscar = v;
+    if (t === 'cd') S.t.cd.buscar = v; else if (t === 'ing') S.ing.buscar = v; else if (t === 'dist') S.dist.buscar = v; else if (t === 'prod') S.pbuscar = v; else if (t === 'oc') S.oc.buscar = v;
     else if (t === 'cc') { S.modal.buscar = v; renderModal(); } if (t !== 'cc') render();
     const el = $(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return;
   }
   if (ev.target.id === 'ccmotivo') { S.modal.motivo = ev.target.value; return; }
   if (ev.target.id === 'cccinta') { S.modal.cinta = ev.target.value; return; }
+  if (ev.target.dataset.rc) { const v = ev.target.value.replace(/\D/g, '').slice(0, 4); ev.target.value = v; S.t.rc.cnt[ev.target.dataset.rc] = v; rcProgreso(); return; }
   if (ev.target.dataset.cc) { const [pid, campo] = ev.target.dataset.cc.split('|'); const v = ev.target.value.replace(/\D/g, ''); ev.target.value = v; const it = (S.modal.items[pid] ||= {}); it[campo] = v; return; }
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); const v = ev.target.value.replace(/\D/g, ''); ev.target.value = v; const o = pedidoDe(S.dist.fecha, su); if (v === '' || +v === 0) delete o[pid]; else o[pid] = +v; refrescarTotalesPedido(su, pid); return; }
   const k = ev.target.dataset.key; if (!k || k === 'planAdd') return; let v = ev.target.value; if (ev.target.inputMode === 'numeric') { v = v.replace(/\D/g, ''); ev.target.value = v; } setKey(k, v); if (k !== 'pk.n' && !k.startsWith('visit.counts') && !k.startsWith('plan.')) despues(k); });
@@ -1281,6 +1589,8 @@ document.addEventListener('change', async ev => {
     for (const f of files.slice(0, 6 - cd.fotosLocal.length)) { try { cd.fotosLocal.push(await comprimir(f)); } catch { toast('No se pudo abrir una de las fotos.'); } }
     render(); return;
   }
+  if (ev.target.dataset.armchk) { const [su, pid] = ev.target.dataset.armchk.split('|'); (S.arm.chk[su] ||= {})[pid] = ev.target.checked; render(); return; }
+  if (ev.target.dataset.fecha) { const k = ev.target.dataset.fecha, f = ev.target.value; if (!f) return; setKey(k, f); render(); if (k !== 'envF') asegurarPedidos(f); return; }
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); try { await guardarPedido(su, pid, +(ev.target.value || 0)); } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); } return; }
   if (ev.target.dataset.receta) { const pid = +ev.target.dataset.receta; const t = ev.target.value.trim(); const F = S.dist.fecha; (S.recetas[F] ||= {})[pid] = t;
     try { if (t) await q(sb.from('recetas_dia').upsert({ fecha: F, producto_id: pid, receta: t })); else await q(sb.from('recetas_dia').delete().eq('fecha', F).eq('producto_id', pid)); } catch (e) { toast('No se pudo guardar la receta: ' + h(errMsg(e))); } return; }
@@ -1295,7 +1605,7 @@ document.addEventListener('change', async ev => {
   const k = ev.target.dataset.key; if (!k) return;
   if (k === 'pk.pid') { S.pk.pid = +ev.target.value; S.pk.last = []; render(); }
   if (k === 'pk.n') { if (!(+S.pk.n > 0)) S.pk.n = '1'; render(); }
-  if (k === 'np.cat') render();
+  if (k === 'np.cat' || k === 'ing.compra') { if (k === 'ing.compra') { S.ing.qty = {}; S.ing.buscar = ''; } render(); }
   if (k === 'planAdd' && ev.target.value) { S.plan[S.planEdit].items[ev.target.value] = 1; render(); }
   if (k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 });
@@ -1310,6 +1620,8 @@ document.addEventListener('keydown', ev => {
   if (ev.key !== 'Enter') return; const id = ev.target.id;
   if (id === 'envscan') { ev.preventDefault(); document.querySelector('[data-act="envScan"]')?.click(); }
   if (id === 'mancode') document.querySelector('[data-act="manScan"]')?.click();
+  if (id === 'qrcode') document.querySelector('[data-act="qrManual"]')?.click();
+  if (ev.target.dataset?.rc) { const ins = [...document.querySelectorAll('[data-rc]')]; const i = ins.indexOf(ev.target); if (ins[i + 1]) ins[i + 1].focus(); else ev.target.blur(); }
   if (id === 'newitem') document.querySelector('[data-act="ckAdd"]')?.click();
 });
 /* ---------- Aviso de versión nueva ---------- */
@@ -1329,7 +1641,7 @@ setTimeout(revisarVersion, 15000);
 document.addEventListener('visibilitychange', () => {
   if (S.mode !== 'tablet') return;
   if (document.visibilityState === 'hidden') { pararSelfie(); pararCam(); return; }
-  if ((S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) || (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm)) render();
+  if ((S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) || (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) || S.t.view === 'qr') render();
 });
 setInterval(() => { if (S.mode === 'tablet' && navigator.onLine && S.t.queue.length) flushQueue(); }, 30000);
 
