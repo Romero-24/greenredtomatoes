@@ -164,3 +164,4 @@ details summary{cursor:pointer;color:var(--muted)}
 .met-leg span{display:inline-flex;align-items:center;gap:6px}
 .met-leg i,.met-dot{display:inline-block;width:10px;height:10px;border-radius:50%}
 .met-dot{margin-right:8px}
+.prov-in{height:36px;min-width:240px;max-width:420px;width:100%;font-weight:600}

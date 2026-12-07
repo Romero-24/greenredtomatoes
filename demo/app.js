@@ -59,13 +59,14 @@ const ICON = {
   metricas: NI('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
   compras: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
   armado: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="m8.5 15.5 2 2 4-4"/>'),
+  proveedores: NI('<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>'),
   qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
 const NAV = {
   duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega']]],
   ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]],
-  ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['equipo', 'Equipo']]]],
-  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]]],
+  ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['equipo', 'Equipo']]]],
+  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]]],
 };
 const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'armado', supervision: 'supervision' };
 const ST = {
@@ -305,14 +306,15 @@ function vCompras() {
   const estimado = sum(elegidos.map(([pid, n]) => +n * (S.costos[pid] || 0)));
   const nuevo = own ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Nuevo pedido</h2><span class="muted small">Ricardo lo verá en "Ingreso a bodega" cuando llegue la mercadería.</span></div>
    <div class="row" style="align-items:flex-end;gap:12px">
-    <div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><select id="ocprov" data-key="oc.prov">${S.provs.filter(p => p.nombre !== 'Cocina central').map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>
+    <div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${S.provs.filter(p => p.nombre !== 'Cocina central').sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>
     <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}" min="${hoy()}"></div>
     <div class="field" style="flex:1;min-width:200px"><label for="ocnota">Nota (opcional)</label><input id="ocnota" data-key="oc.nota" value="${h(O.nota)}" placeholder="Ej. Pedir factura a nombre de…"></div></div>
    <div class="row"><input id="ocbuscar" data-buscar="oc" value="${h(O.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
     <div class="chips">${S.cats.map(c => `<button class="chip" data-act="occat" data-v="${c.id}" aria-pressed="${O.cat === c.id && !O.buscar}">${h(c.nombre)}</button>`).join('')}</div></div>
    <div class="tbl-wrap" style="max-height:52vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">En bodega</th><th class="r">Costo</th><th class="r">Pedir (unidades)</th></tr></thead><tbody>
-   ${list.map(p => `<tr><td>${prodCell(p)}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td><td class="r muted">${S.costos[p.id] == null ? '—' : money(S.costos[p.id])}</td><td class="r">${stepper('oc.qty.' + p.id, O.qty[p.id])}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin productos.</td></tr>'}
+   ${list.map(p => `<tr><td>${prodCell(p)}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td><td class="r muted">${S.costos[p.id] == null ? '—' : money(S.costos[p.id])}</td><td class="r">${stepper('oc.qty.' + p.id, O.qty[p.id])}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${O.buscar ? `No hay ningún producto que se llame "${h(O.buscar)}".` : 'Sin productos.'}</td></tr>`}
    </tbody></table></div>
+   <div class="row small"><span class="muted">¿No está en la lista?</span><button class="linkbtn" data-act="ocNuevo">Agregarlo en Productos →</button><span class="muted">Al guardarlo regresa a este pedido.</span></div>
    ${elegidos.length ? `<div class="desp-items">${elegidos.map(([pid, n]) => `<span class="chip">${h(S.P[pid]?.nombre)} <b>×${n}</b></span>`).join('')}</div>` : ''}
    <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="octot">${elegidos.length} productos · ${sum(elegidos.map(([, n]) => +n))} unidades${estimado ? ' · aprox. ' + money(estimado) : ''}</span><button class="btn primary" data-act="ocCrear" id="ocbtn" ${elegidos.length ? '' : 'disabled'}>Guardar pedido</button></div>
   </section>` : '';
@@ -608,6 +610,18 @@ function semCuadro(rows) {
   <tbody>${body}<tr class="sub grand"><td class="stick">Total semana</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${G.ent}</td><td>${G.vcalc}</td><td>${G.cinta}</td><td class="${G.dif < 0 ? 'neg' : ''}">${G.dif}</td><td class="d0"></td><td>${money(G.cEnv)}</td><td>${money(G.cIni)}</td><td>${money(G.cEnv + G.cIni)}</td></tr></tbody></table></div>`;
 }
 
+const volverBanner = que => S.volver === 'compras' ? `<div class="banner"><span>Viene del <b>pedido a proveedor</b>: agregue ${que}. Al guardarlo regresa al pedido.</span><button class="btn" data-act="volver">← Volver al pedido</button></div>` : '';
+function vProveedores() {
+  const lista = S.provs.slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const pedidos = id => S.compras.filter(c => c.proveedor_id === id).length;
+  return head('Compras', 'Proveedores', 'Lista de proveedores para los pedidos y los ingresos a bodega. Puede cambiar el nombre tocándolo. "Cocina central" es interna: registra la producción de cocina.') + volverBanner('el proveedor nuevo') + `
+  <section class="panel stack"><h2>Agregar proveedor</h2>
+   <div class="row" style="align-items:flex-end;gap:12px"><div class="field" style="flex:1;min-width:220px;max-width:420px"><label for="provnom">Nombre</label><input id="provnom" placeholder="Ej. Lactolac" autocomplete="off"></div><button class="btn primary" data-act="provCrear">Agregar</button></div></section>
+  <section class="panel"><div class="panel-h"><h2>Proveedores</h2><span class="muted">${lista.length}</span></div><div class="tbl-wrap"><table><thead><tr><th>Nombre</th><th class="r">Pedidos</th><th></th></tr></thead><tbody>
+   ${lista.map(p => p.nombre === 'Cocina central' ? `<tr><td><b>Cocina central</b> <span class="muted small">interno</span></td><td class="r">—</td><td></td></tr>`
+     : `<tr><td><input class="prov-in" data-provnom="${p.id}" value="${h(p.nombre)}" aria-label="Nombre del proveedor"></td><td class="r">${pedidos(p.id) || '<span class="muted">0</span>'}</td><td class="r"><button class="btn danger" data-act="provQuitar" data-v="${p.id}">Quitar</button></td></tr>`).join('')}
+  </tbody></table></div></section>`;
+}
 function vProductos() {
   const f = S.pf; const sin = S.prods.filter(p => p.activo && S.costos[p.id] == null).length;
   const list = S.prods.filter(p => (f === 'todos' || (f === 'sincosto' ? S.costos[p.id] == null : p.categoria_id === f)) && (!S.pbuscar || norm(p.nombre).includes(norm(S.pbuscar))));
@@ -617,7 +631,7 @@ function vProductos() {
    <td class="r"><input class="pack-in" data-prod="${p.id}" data-field="pack" inputmode="numeric" value="${p.por_paquete}" aria-label="Unidades por paquete"> <span class="muted small">u</span></td>
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
    <td class="r"><button class="toggle" data-act="pact" data-v="${p.id}" aria-pressed="${p.activo}"><i></i>${p.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`; }).join('');
-  return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.') + `
+  return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.') + volverBanner('el producto nuevo abajo, en "Agregar producto"') + `
   ${sin ? `<div class="banner"><span><b>${sin} productos sin costo.</b> No suman en dinero en el cierre semanal hasta que se les ponga precio.</span><button class="btn" data-act="pf" data-v="sincosto">Ver cuáles</button></div>` : ''}
   <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button></div>
   <div class="row"><input id="pbuscar" data-buscar="prod" value="${h(S.pbuscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
@@ -874,7 +888,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 && !envioHoy(s.id)).length, envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1 };
@@ -1331,7 +1345,7 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': S.view = v; S.modal = null; window.scrollTo(0, 0); if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'view': S.view = v; S.modal = null; S.volver = null; window.scrollTo(0, 0); if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'closeIng': {
@@ -1346,6 +1360,20 @@ document.addEventListener('click', async ev => {
         return;
       }
       case 'occat': S.oc.cat = v; S.oc.buscar = ''; break;
+      case 'ocNuevo': S.np = { ...S.np, name: S.oc.buscar || '', cat: S.oc.cat }; S.volver = 'compras'; S.view = 'productos'; render(); setTimeout(() => { $('npn')?.scrollIntoView({ block: 'center' }); $('npn')?.focus(); }, 50); return;
+      case 'provIr': S.volver = 'compras'; S.view = 'proveedores'; render(); setTimeout(() => $('provnom')?.focus(), 50); return;
+      case 'volver': { const to = S.volver || 'compras'; S.volver = null; S.view = to; window.scrollTo(0, 0); break; }
+      case 'provCrear': { const nombre = ($('provnom')?.value || '').trim(); if (!nombre) { toast('Escriba el nombre del proveedor.'); return; }
+        if (S.provs.some(p => norm(p.nombre) === norm(nombre))) { toast('Ese proveedor ya existe.'); return; }
+        const row = await q(sb.from('proveedores').insert({ nombre }).select().single());
+        await cargarOficina();
+        if (S.volver === 'compras') { S.oc.prov = row.id; S.volver = null; S.view = 'compras'; toast(h(nombre) + ' agregado y elegido en el pedido.'); render(); return; }
+        toast(h(nombre) + ' agregado.'); return; }
+      case 'provQuitar': { const p = S.provs.find(x => x.id === +v);
+        confirmar('Quitar ' + p.nombre, 'Se quita de la lista de proveedores. Si ya tiene ingresos o pedidos registrados no se puede quitar (para no perder el historial).', 'Quitar', async () => {
+          const { error } = await sb.from('proveedores').delete().eq('id', p.id);
+          if (error) throw new Error(/foreign|violates/i.test(error.message) ? 'Tiene ingresos o pedidos registrados: no se puede quitar. Puede cambiarle el nombre.' : error.message);
+          toast(h(p.nombre) + ' quitado.'); await cargarOficina(); }, true); return; }
       case 'ocVer': S.ocAbierta = S.ocAbierta === +v ? null : +v; break;
       case 'ocRecibir': S.ing.compra = String(v); S.ing.qty = {}; S.ing.buscar = ''; S.view = 'ingreso'; window.scrollTo(0, 0); break;
       case 'ocCancelar': { const c = S.compras.find(x => x.id === +v);
@@ -1437,8 +1465,11 @@ document.addEventListener('click', async ev => {
       case 'pf': S.pf = v; break;
       case 'pact': { const p = S.P[v]; await q(sb.from('productos').update({ activo: !p.activo }).eq('id', p.id)); p.activo = !p.activo; toast(p.activo ? h(p.nombre) + ' activo de nuevo' : h(p.nombre) + ' desactivado: ya no aparece en tablets ni en ingresos'); break; }
       case 'padd': { const N = S.np; const name = (N.name || '').trim(); if (!name) { toast('Escriba el nombre del producto.'); return; }
-        const cost = parseFloat(N.cost); await rpc('crear_producto', { p_nombre: name, p_categoria: N.cat, p_por_paquete: parseInt(N.pack) || S.cats.find(c => c.id === N.cat)?.paquete_default || 10, p_costo: isNaN(cost) ? null : cost });
-        S.np = { name: '', cat: N.cat, cost: '', pack: '' }; S.pf = N.cat; toast(h(name) + ' agregado al catálogo'); await cargarOficina(); return; }
+        if (S.prods.some(p => norm(p.nombre) === norm(name))) { toast('Ya existe un producto con ese nombre.'); return; }
+        const cost = parseFloat(N.cost); const id = await rpc('crear_producto', { p_nombre: name, p_categoria: N.cat, p_por_paquete: parseInt(N.pack) || S.cats.find(c => c.id === N.cat)?.paquete_default || 10, p_costo: isNaN(cost) ? null : cost });
+        S.np = { name: '', cat: N.cat, cost: '', pack: '' }; S.pf = N.cat; await cargarOficina();
+        if (S.volver === 'compras') { S.volver = null; S.view = 'compras'; S.oc.buscar = name; S.oc.qty[id] = '1'; toast(h(name) + ' agregado al catálogo y al pedido. Ajuste la cantidad.'); render(); window.scrollTo(0, 0); return; }
+        toast(h(name) + ' agregado al catálogo'); return; }
       case 'resetDemo': confirmar('Reiniciar la demo', 'Se borra toda la operación (envíos, cierres, visitas, ingresos) y se vuelve a simular 4 semanas. Los productos, costos y usuarios se conservan.', 'Reiniciar', async () => {
         const r = await rpc('reiniciar_demo', {}); toast(h(r)); await cargarOficina(); }, true); return;
       /* modales */
@@ -1589,6 +1620,10 @@ document.addEventListener('change', async ev => {
     for (const f of files.slice(0, 6 - cd.fotosLocal.length)) { try { cd.fotosLocal.push(await comprimir(f)); } catch { toast('No se pudo abrir una de las fotos.'); } }
     render(); return;
   }
+  if (ev.target.dataset.provnom) { const id = +ev.target.dataset.provnom, nombre = ev.target.value.trim(); const p = S.provs.find(x => x.id === id);
+    if (!nombre || nombre === p.nombre) { ev.target.value = p.nombre; return; }
+    if (S.provs.some(x => x.id !== id && norm(x.nombre) === norm(nombre))) { toast('Ya hay un proveedor con ese nombre.'); ev.target.value = p.nombre; return; }
+    try { await q(sb.from('proveedores').update({ nombre }).eq('id', id)); p.nombre = nombre; toast('Nombre actualizado'); } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); ev.target.value = p.nombre; } return; }
   if (ev.target.dataset.armchk) { const [su, pid] = ev.target.dataset.armchk.split('|'); (S.arm.chk[su] ||= {})[pid] = ev.target.checked; render(); return; }
   if (ev.target.dataset.fecha) { const k = ev.target.dataset.fecha, f = ev.target.value; if (!f) return; setKey(k, f); render(); if (k !== 'envF') asegurarPedidos(f); return; }
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); try { await guardarPedido(su, pid, +(ev.target.value || 0)); } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); } return; }
@@ -1623,6 +1658,8 @@ document.addEventListener('keydown', ev => {
   if (id === 'qrcode') document.querySelector('[data-act="qrManual"]')?.click();
   if (ev.target.dataset?.rc) { const ins = [...document.querySelectorAll('[data-rc]')]; const i = ins.indexOf(ev.target); if (ins[i + 1]) ins[i + 1].focus(); else ev.target.blur(); }
   if (id === 'newitem') document.querySelector('[data-act="ckAdd"]')?.click();
+  if (id === 'provnom') document.querySelector('[data-act="provCrear"]')?.click();
+  if (ev.target.dataset?.provnom) ev.target.blur();
 });
 /* ---------- Aviso de versión nueva ---------- */
 const MI_VERSION = new URL(import.meta.url).searchParams.get('v');
