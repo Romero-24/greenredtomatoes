@@ -610,7 +610,7 @@ function semCuadro(rows) {
   <tbody>${body}<tr class="sub grand"><td class="stick">Total semana</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${G.ent}</td><td>${G.vcalc}</td><td>${G.cinta}</td><td class="${G.dif < 0 ? 'neg' : ''}">${G.dif}</td><td class="d0"></td><td>${money(G.cEnv)}</td><td>${money(G.cIni)}</td><td>${money(G.cEnv + G.cIni)}</td></tr></tbody></table></div>`;
 }
 
-const volverBanner = que => S.volver === 'compras' ? `<div class="banner"><span>Viene del <b>pedido a proveedor</b>: agregue ${que}. Al guardarlo regresa al pedido.</span><button class="btn" data-act="volver">← Volver al pedido</button></div>` : '';
+const volverBanner = () => S.volver === 'compras' ? `<div><button class="btn" data-act="volver">← Volver al pedido</button></div>` : '';
 function vProveedores() {
   const lista = S.provs.slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
   const pedidos = id => S.compras.filter(c => c.proveedor_id === id).length;
