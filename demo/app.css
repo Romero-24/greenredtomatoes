@@ -181,3 +181,32 @@ tr.oc-en td{background:var(--olive-soft)}
 .oc-grupo.falta { color:#c0392b; }
 .oc-item select.oc-prov { display:block; margin-top:4px; max-width:100%; font-size:.8rem; padding:3px 6px; }
 .oc-item select.oc-prov.falta { border-color:#c0392b; }
+/* Guía de pasos: Distribución → Armar → Envíos */
+.flujo{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.fpaso{display:flex;align-items:center;gap:10px;flex:1;min-width:190px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:transparent;text-align:left;cursor:pointer;color:var(--ink)}
+.fpaso:hover{border-color:var(--line-strong)}
+.fpaso .pn{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line-strong);font-weight:700;font-size:14px}
+.fpaso .pt{display:flex;flex-direction:column;line-height:1.25}
+.fpaso small{color:var(--muted);font-size:12px}
+.fpaso.on{background:var(--olive);border-color:var(--olive);color:#fff}
+.fpaso.on .pn{border-color:#fff;background:#fff;color:var(--olive)}
+.fpaso.on small{color:rgba(255,255,255,.85)}
+.fflecha{align-self:center;color:var(--muted);font-size:18px}
+@media (max-width:760px){.fflecha{display:none}.fpaso{min-width:100%}}
+/* Distribución por sucursal */
+.suc-tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px}
+.suc-tab{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:transparent;cursor:pointer;font-size:14px;color:var(--ink)}
+.suc-tab[aria-selected="true"]{border-color:var(--ink);background:var(--ink);color:#fff}
+.suc-tab.todas{margin-left:auto;border-style:dashed}
+.suc-tab .ok-m{color:var(--olive);font-weight:700}
+.suc-tab[aria-selected="true"] .ok-m{color:#bfe3a8}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:middle}
+.suc-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ped-suc td{vertical-align:middle}
+.ped-suc .rr-big{font-family:var(--f-cond);font-size:16px;color:var(--muted)}
+.ped-suc .rr-big.has{color:var(--terra);font-weight:600}
+.ped-suc .ped-in{width:72px;height:38px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
+.ped-suc .ped-in:disabled{background:var(--sunk);color:var(--ink)}
+.ped-suc .queda{font-size:16px;color:var(--olive)}
+.ped-suc .receta{margin-top:4px;max-width:260px;font-size:13px;padding:4px 8px}
+.ped-pie{justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:12px;gap:10px}

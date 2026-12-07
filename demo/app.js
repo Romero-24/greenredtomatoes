@@ -91,7 +91,7 @@ const S = {
   compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, provDe: {}, cat: 'beb', buscar: '' }, ocAbierta: null,
   arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
   met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
-  planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc' }, pedidos: {}, recetas: {}, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
+  planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc', suc: null, vista: 'suc' }, pedidos: {}, recetas: {}, listos: {}, listaOk: false, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
   login: { user: '', err: '', busy: false },
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
 };
@@ -173,7 +173,7 @@ async function cargarOficina() {
       opc(sb.rpc('existencias')),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
     ]);
-    S.pedidos = {}; S.recetas = {}; S.pedCargados = {};
+    S.pedidos = {}; S.recetas = {}; S.listos = {}; S.pedCargados = {};
     pedsF.forEach((r, i) => { if (r) guardarPedidosLeidos(fechas[i], r); });
     S.exist = {}; S.ultCierre = {}; (exis || []).forEach(r => { (S.exist[r.sucursal_id] ||= {})[r.producto_id] = r.cantidad; if (r.ultimo_cierre) S.ultCierre[r.sucursal_id] = r.ultimo_cierre; });
     S.dist.disponible = !!pedsF[0];
@@ -194,11 +194,12 @@ async function cargarOficina() {
 }
 // Pedidos del día por fecha (una consulta por fecha para no chocar con el límite de 1000 filas)
 async function leerPedidos(f) {
-  const [p, r] = await Promise.all([sb.from('pedidos_dia').select('*').eq('fecha', f), sb.from('recetas_dia').select('*').eq('fecha', f)]);
-  if (p.error) return null; return { peds: p.data, recs: r.data || [] };
+  const [p, r, l] = await Promise.all([sb.from('pedidos_dia').select('*').eq('fecha', f), sb.from('recetas_dia').select('*').eq('fecha', f), sb.from('distribucion_lista').select('*').eq('fecha', f)]);
+  if (p.error) return null; return { peds: p.data, recs: r.data || [], lis: l.error ? null : (l.data || []) };
 }
 function guardarPedidosLeidos(f, r) {
-  S.pedidos[f] = {}; S.recetas[f] = {};
+  S.pedidos[f] = {}; S.recetas[f] = {}; S.listos[f] = {}; S.listaOk = r.lis !== null;
+  (r.lis || []).forEach(x => { S.listos[f][x.sucursal_id] = x; });
   r.peds.forEach(x => { pedidoDe(f, x.sucursal_id)[x.producto_id] = x.unidades; });
   r.recs.forEach(x => { S.recetas[f][x.producto_id] = x.receta; });
   S.pedCargados[f] = true;
@@ -404,36 +405,77 @@ const selFecha = (key, F) => `<div class="row fecha-sel"><div class="seg2">${[[h
 const envioDe = (s, f) => S.envios.find(e => e.sucursal_id === s && e.fecha === f && (e.origen === 'pedido' || e.origen === 'plan'));
 function vDistrib() {
   const tab = S.dist.tab === 'plan' ? 'plan' : 'pedido';
-  const tabs = `<div class="seg2" role="tablist" aria-label="Distribución">${[['pedido', 'Distribución por día'], ['plan', 'Pedido base']].map(([k, l]) => `<button role="tab" data-act="dtab" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
+  const tabs = `<div class="seg2" role="tablist" aria-label="Distribución">${[['pedido', 'Distribución por día'], ['plan', 'Lo de siempre']].map(([k, l]) => `<button role="tab" data-act="dtab" data-v="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
   const body = tab === 'pedido' ? vPedido() : vPlan();
-  return head('Operación', 'Distribución', 'La dueña o Chris deciden cuánto enviar a cada sucursal según lo que le quedó (R, del último cierre). Elija el día en que se va a entregar: se puede programar con días de anticipación. Bodega arma los envíos con esta lista.', tabs) + body;
+  return head('Operación', 'Distribución', 'Decida cuánto mandarle a cada sucursal, una por una. Al terminar cada sucursal toque <b>Listo, mandar a armar</b>: así bodega sabe que ya puede prepararla. Se puede programar para otro día.', tabs) + body;
+}
+const listoDe = (f, s) => S.listos[f]?.[s];
+// Estado de una sucursal en la distribución de un día
+function estadoDist(F, s) {
+  if (envioDe(s, F)) return ['armado', 'Ya se armó'];
+  if (S.listaOk && listoDe(F, s)) return ['listo', 'Lista para armar'];
+  if (pedidoUnidades(F, s) > 0) return ['borrador', 'Decidiendo'];
+  return ['vacio', 'Sin nada todavía'];
+}
+// Guía de los 3 pasos (Distribución → Armar → Envíos) para una fecha
+function pasos(actual, F) {
+  const conPed = S.suc.filter(s => pedidoUnidades(F, s.id) > 0 || envioDe(s.id, F));
+  const listas = conPed.filter(s => envioDe(s.id, F) || !S.listaOk || listoDe(F, s.id)).length;
+  const envs = S.suc.map(s => envioDe(s.id, F)).filter(Boolean);
+  const salieron = envs.filter(e => e.estado !== 'armado').length;
+  const recibidos = envs.filter(e => e.estado === 'recibido' || e.estado === 'con_diferencia').length;
+  const P = [['distribucion', 'irDist', 'Decidir cuánto', conPed.length ? `${listas} de ${conPed.length} sucursales listas` : 'Todavía nada'],
+    ['armado', 'irArmar', 'Armar', listas ? `${envs.length} de ${listas} armados` : 'Esperando la distribución'],
+    ['envios', 'irEnvios', 'Enviar y recibir', envs.length ? `${salieron} salieron · ${recibidos} recibidos` : 'Nada armado todavía']];
+  return `<nav class="flujo" aria-label="Pasos del ${fFecha(F)}">${P.map(([v, act, t, d], i) => `<button class="fpaso${v === actual ? ' on' : ''}" data-act="${act}" data-v="${F}"${v === actual ? ' aria-current="step"' : ''}><span class="pn">${i + 1}</span><span class="pt"><b>${t}</b><small>${d}</small></span></button>`).join('<span class="fflecha" aria-hidden="true">→</span>')}</nav>`;
 }
 function vPedido() {
-  const own = true; const F = S.dist.fecha; const cat = S.dist.cat;
+  const F = S.dist.fecha; const cat = S.dist.cat; const pasado = F < hoy();
   if (!S.pedCargados[F]) asegurarPedidos(F);
+  if (!S.suc.some(x => x.id === S.dist.suc)) S.dist.suc = S.suc[0]?.id;
+  const todas = S.dist.vista === 'todas';
   const prods = S.dist.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : activos().filter(p => cat === 'todas' || p.categoria_id === cat);
   const cats = [['coc', 'Cocina'], ...S.cats.filter(c => c.id !== 'coc').map(c => [c.id, c.nombre]), ['todas', 'Todo']];
-  const rows = prods.map(p => {
-    const cells = S.suc.map(s => { const v = S.pedidos[F]?.[s.id]?.[p.id]; const r = R(s.id, p.id);
-      return `<td class="pcell"><span class="rr ${r > 0 ? 'has' : ''}" title="Le quedó según el último cierre">${r}R</span><input data-ped="${s.id}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(s.nombre)}" ${own ? '' : 'disabled'}><span class="tt" id="tt-${s.id}-${p.id}">${v ? '= ' + (r + v) : ''}</span></td>`; }).join('');
-    const tot = sum(S.suc.map(s => S.pedidos[F]?.[s.id]?.[p.id] || 0));
-    const rec = p.categoria_id === 'coc' ? `<br><input class="receta" data-receta="${p.id}" value="${h(S.recetas[F]?.[p.id] || '')}" placeholder="Receta del día" ${own ? '' : 'disabled'} aria-label="Receta del día de ${h(p.nombre)}">` : '';
-    return `<tr><td class="stick">${h(p.nombre)}${rec}</td>${cells}<td class="r"><b id="tr-${p.id}">${tot || ''}</b></td></tr>`;
-  }).join('');
-  const despachado = s => !!envioDe(s, F);
-  return `<section class="panel stack">
-   <div class="row" style="justify-content:space-between">
+  const bloq = s => pasado || !!envioDe(s, F) || (S.listaOk && !!listoDe(F, s));
+  const receta = p => p.categoria_id === 'coc' ? `<input class="receta" data-receta="${p.id}" value="${h(S.recetas[F]?.[p.id] || '')}" placeholder="Receta del día (opcional)" ${pasado ? 'disabled' : ''} aria-label="Receta del día de ${h(p.nombre)}">` : '';
+  const inv = s => S.ultCierre[s] ? 'según su cierre del ' + fFecha(S.ultCierre[s]) : 'sin datos todavía: esta sucursal no ha hecho ningún cierre';
+  const pills = { armado: 'ok', listo: 'ok', borrador: 'warn', vacio: 'neutral' };
+  const controles = `<div class="row" style="justify-content:space-between">
     ${selFecha('dist.fecha', F)}
-    <div class="row"><button class="btn" data-act="llenarBase">Llenar con pedido base</button><button class="btn" data-act="hojaCocina">Imprimir hoja de cocina</button></div>
+    <div class="row"><button class="btn" data-act="llenarBase" title="Llena lo que esté vacío con lo que cada sucursal recibe normalmente ese día">Usar lo de siempre del ${DAYN[diaSemana(F)].toLowerCase()}</button><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
    </div>
-   ${F < hoy() ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}
-   <div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
-   <div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>
-   <p class="muted small" style="margin:0"><b>R</b> = lo que le quedó a la sucursal en su último cierre (más lo recibido después). Escriba cuánto enviar; a la derecha sale el total con que va a quedar. Se guarda solo.</p>
-   <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(s => `<th class="r">${h(s.nombre)}<br><span class="muted small">${S.ultCierre[s.id] ? 'cierre ' + fFecha(S.ultCierre[s.id]) : 'sin cierre'}${despachado(s.id) ? ' · <b style="color:var(--olive)">armado</b>' : ''}</span></th>`).join('')}<th class="r">Total</th></tr></thead>
+   ${pasado ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}`;
+  const filtros = `<div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
+   <div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>`;
+  const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
+    return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}
+   <button role="tab" class="suc-tab todas" data-act="dvista" data-v="todas" aria-selected="${todas}">Ver todas juntas</button></div>`;
+  let cuerpo;
+  if (todas) {
+    const rows = prods.map(p => {
+      const cells = S.suc.map(x => { const v = S.pedidos[F]?.[x.id]?.[p.id]; const r = R(x.id, p.id);
+        return `<td class="pcell"><span class="rr ${r > 0 ? 'has' : ''}" title="Tiene ahora">${r}R</span><input data-ped="${x.id}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(x.nombre)}" ${bloq(x.id) ? 'disabled' : ''}><span class="tt" id="tt-${x.id}-${p.id}">${v ? '= ' + (r + v) : ''}</span></td>`; }).join('');
+      const tot = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0));
+      return `<tr><td class="stick">${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td>${cells}<td class="r"><b id="tr-${p.id}">${tot || ''}</b></td></tr>`;
+    }).join('');
+    cuerpo = `<p class="muted small" style="margin:0">En cada casilla: <b>15R</b> = lo que tiene ahora la sucursal · el número que escribe = lo que se le manda · <b>= 25</b> = con cuánto va a quedar. Para marcar una sucursal como lista, ábrala en su pestaña.</p>
+   <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id); return `<th class="r">${h(x.nombre)}<br><span class="muted small">${S.ultCierre[x.id] ? 'cierre ' + fFecha(S.ultCierre[x.id]) : 'sin datos todavía'}</span>${st === 'listo' || st === 'armado' ? `<br><b class="small" style="color:var(--olive)">✓ ${stT.toLowerCase()}</b>` : ''}</th>`; }).join('')}<th class="r">Total</th></tr></thead>
    <tbody>${rows || '<tr><td colspan="9" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody>
-   <tfoot><tr class="sub"><td class="stick">Unidades a enviar</td>${S.suc.map(s => `<td class="r"><b id="tc-${s.id}">${pedidoUnidades(F, s.id) || ''}</b></td>`).join('')}<td></td></tr></tfoot></table></div>
-   <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="irArmar" data-v="${F}">Ir a armar los envíos de este día →</button></div>
+   <tfoot><tr class="sub"><td class="stick">Unidades a enviar</td>${S.suc.map(x => `<td class="r"><b id="tc-${x.id}">${pedidoUnidades(F, x.id) || ''}</b></td>`).join('')}<td></td></tr></tfoot></table></div>`;
+  } else {
+    const su = S.dist.suc; const [st, stT] = estadoDist(F, su); const e = envioDe(su, F); const L = listoDe(F, su); const b = bloq(su);
+    const rows = prods.map(p => { const v = S.pedidos[F]?.[su]?.[p.id]; const r = R(su, p.id);
+      return `<tr class="${v ? 'oc-en' : ''}"><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r"><input class="ped-in" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
+    const accion = e ? `<span class="muted small">Ya se armó (<span class="mono">${h(e.codigo)}</span>). Para cambiarlo hay que anular el envío en Envíos.</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>`
+      : L && S.listaOk ? `<span class="muted small">✓ Lista para armar${L.listo_por ? ' · la marcó ' + h(L.listo_por) : ''}. Bodega ya la puede preparar.</span>${pasado ? '' : `<button class="btn" data-act="dEditar" data-v="${su}">Volver a editar</button>`}`
+      : pasado ? '' : `<span class="muted small">Se guarda solo mientras escribe. Cuando termine esta sucursal:</span><button class="btn primary" data-act="dListo" data-v="${su}" ${pedidoUnidades(F, su) > 0 ? '' : 'disabled'}>Listo, mandar a armar</button>`;
+    cuerpo = `<div class="suc-head"><div><h3 style="margin:0"><span class="dot" style="background:${colorSuc(su)}"></span>${h(sucNombre(su))}</h3><span class="muted small">Tiene ahora (R): ${inv(su)}</span></div><span class="pill ${pills[st]}">${stT}</span></div>
+   <div class="tbl-wrap ped-suc"><table><thead><tr><th>Producto</th><th class="r">Tiene ahora</th><th class="r">Enviar</th><th class="r">Va a quedar con</th></tr></thead>
+   <tbody>${rows || '<tr><td colspan="4" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody></table></div>
+   <div class="row ped-pie"><span><b id="tc-${su}">${pedidoUnidades(F, su) || 0}</b> <span class="muted">unidades a enviar a ${h(sucNombre(su))} (todas las categorías)</span></span><div class="row" style="gap:10px;align-items:center">${accion}</div></div>`;
+  }
+  return pasos('distribucion', F) + `<section class="panel stack">${controles}${tabsSuc}${filtros}${cuerpo}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="irArmar" data-v="${F}">Ir a armar los envíos de este día →</button></div>
   </section>`;
 }
 
@@ -442,7 +484,8 @@ const itemsEnvio = e => e.envio_items?.length ? e.envio_items.map(i => ({ pid: i
   : Object.values((e.paquetes || []).reduce((a, k) => { const o = a[k.producto_id] ||= { pid: k.producto_id, n: 0, r: null }; o.n += k.unidades; return a; }, {}));
 function vArmado() {
   const F = S.arm.fecha; if (!S.pedCargados[F]) asegurarPedidos(F);
-  const lista = S.suc.filter(s => pedidoUnidades(F, s.id) > 0 || envioDe(s.id, F));
+  const lista = S.suc.filter(s => envioDe(s.id, F) || (pedidoUnidades(F, s.id) > 0 && (!S.listaOk || listoDe(F, s.id))));
+  const decidiendo = S.suc.filter(s => !lista.includes(s) && pedidoUnidades(F, s.id) > 0);
   const cards = lista.map(s => {
     const e = envioDe(s.id, F);
     if (e) { const items = itemsEnvio(e);
@@ -461,10 +504,11 @@ function vArmado() {
       <div class="arm-list">${filas}</div>
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px"><span class="muted"><b>${hechos} de ${ped.length}</b> marcados · <span id="armtot-${s.id}">${total} unidades</span></span><button class="btn primary" data-act="armListo" data-v="${s.id}" ${hechos === ped.length && ped.length ? '' : 'disabled'}>${hechos === ped.length ? 'Envío armado' : 'Marque todos los productos'}</button></div></div>`;
   }).join('');
-  const sin = S.suc.filter(s => !lista.includes(s)).map(s => s.nombre);
-  return head('Bodega central · Operación', 'Armar envíos', 'Bodega arma cada envío según la distribución del día. Al terminar, el envío queda listo en bodega; en "Envíos" se marca cuando sale y se muestra el código QR a la sucursal.') + `
+  const sin = S.suc.filter(s => !lista.includes(s) && !decidiendo.includes(s)).map(s => s.nombre);
+  return head('Bodega central · Operación', 'Armar envíos', 'Bodega arma cada envío según la distribución del día. Al terminar, el envío queda listo en bodega; en "Envíos" se marca cuando sale y se muestra el código QR a la sucursal.') + pasos('armado', F) + `
   <section class="panel stack"><div class="row" style="justify-content:space-between">${selFecha('arm.fecha', F)}<button class="btn" data-act="irDist" data-v="${F}">Ver la distribución</button></div>
-   ${cards || `<div class="note">No hay distribución para este día. Se hace en <button class="linkbtn" data-act="irDist" data-v="${F}">Distribución</button>.</div>`}
+   ${cards || `<div class="note">${decidiendo.length ? 'Todavía no hay sucursales listas para armar este día.' : 'No hay distribución para este día.'} Se hace en <button class="linkbtn" data-act="irDist" data-v="${F}">Distribución</button>.</div>`}
+   ${decidiendo.length ? `<div class="note small">Todavía se está decidiendo: <b>${decidiendo.map(x => h(x.nombre)).join(', ')}</b>. Aparecen aquí cuando en Distribución tocan <b>Listo, mandar a armar</b>.</div>` : ''}
    ${cards && sin.length ? `<span class="muted small">Sin envío este día: ${sin.map(h).join(', ')}</span>` : ''}</section>`;
 }
 function vPlan() {
@@ -498,9 +542,9 @@ async function guardarPedido(s, pid, n) {
 }
 function refrescarTotalesPedido(s, pid) {
   const F = S.dist.fecha; const v = S.pedidos[F]?.[s]?.[pid] || 0;
-  const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? '= ' + (R(s, pid) + v) : '';
+  const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? (tt.dataset.solo ? '' : '= ') + (R(s, pid) + v) : '';
   const tr = $(`tr-${pid}`); if (tr) tr.textContent = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)) || '';
-  const tc = $(`tc-${s}`); if (tc) tc.textContent = pedidoUnidades(F, s) || '';
+  const tc = $(`tc-${s}`); if (tc) tc.textContent = pedidoUnidades(F, s) || ''; const bl = document.querySelector(`[data-act="dListo"][data-v="${s}"]`); if (bl) bl.disabled = !(pedidoUnidades(F, s) > 0);
 }
 
 function envioCard(e) {
@@ -520,7 +564,7 @@ function vEnvios() {
   const delDia = S.envios.filter(e => e.fecha === F);
   const pendientes = S.envios.filter(e => e.fecha !== F && ['armado', 'en_camino', 'entregado'].includes(e.estado)).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const sinArmar = S.suc.filter(s => pedidoUnidades(F, s.id) > 0 && !envioDe(s.id, F)).map(s => s.nombre);
-  return head('Bodega central · Operación', 'Envíos', 'Cada envío pasa por: armado en bodega → salió → entregado → la sucursal lo recibe escaneando el QR y contando lo que llegó (sin ver las cantidades). Si no cuadra, aparece aquí en rojo.') + `
+  return head('Bodega central · Operación', 'Envíos', 'Cada envío pasa por: armado en bodega → salió → entregado → la sucursal lo recibe escaneando el QR y contando lo que llegó (sin ver las cantidades). Si no cuadra, aparece aquí en rojo.') + pasos('envios', F) + `
   <section class="panel stack"><div class="row" style="justify-content:space-between">${selFecha('envF', F)}<span class="muted small">${delDia.length} envío(s)</span></div>
    ${delDia.map(envioCard).join('') || '<div class="note">No hay envíos para este día.</div>'}
    ${sinArmar.length ? `<div class="flash warn small">Falta armar: ${sinArmar.map(h).join(', ')}. <button class="linkbtn" data-act="irArmar" data-v="${F}">Ir a armar</button></div>` : ''}</section>
@@ -1449,6 +1493,17 @@ document.addEventListener('click', async ev => {
           delete S.arm.qty[su]; delete S.arm.chk[su]; S.arm.abierta = null; toast(`${h(cod)} armado. Cuando salga, márquelo en Envíos.`); await cargarOficina(); });
         return; }
       case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
+      case 'dsuc': S.dist.suc = v; S.dist.vista = 'suc'; break;
+      case 'dvista': S.dist.vista = v; break;
+      case 'dListo': { const F = S.dist.fecha; const su = v;
+        if (!S.listaOk) { toast('Falta correr el SQL 16 en Supabase.'); return; }
+        const row = { fecha: F, sucursal_id: su, listo_por: S.perfil.nombre, listo_en: new Date().toISOString() };
+        await q(sb.from('distribucion_lista').upsert(row)); (S.listos[F] ||= {})[su] = row;
+        toast(h(sucNombre(su)) + ' quedó lista para armar.');
+        const i = S.suc.findIndex(x => x.id === su); const sig = [...S.suc.slice(i + 1), ...S.suc.slice(0, i)].find(x => !listoDe(F, x.id) && !envioDe(x.id, F));
+        if (sig) S.dist.suc = sig.id; break; }
+      case 'dEditar': { const F = S.dist.fecha;
+        await q(sb.from('distribucion_lista').delete().eq('fecha', F).eq('sucursal_id', v)); delete S.listos[F]?.[v]; break; }
       case 'hojaCocina': hojaCocina(); return;
       case 'printEnv': { const e = S.envios.find(x => x.id === +v); if (!e) return;
         S.modal = { tipo: 'info', titulo: 'Etiquetas de ' + e.codigo, html: `<p class="muted" style="margin:0">${h(sucNombre(e.sucursal_id))} · ${e.paquetes.length} paquete(s). Péguelas en cada paquete o bandeja. Para probar sin impresora, la sucursal puede escanear el código directo de esta pantalla.</p>
@@ -1461,7 +1516,7 @@ document.addEventListener('click', async ev => {
           await rpc('anular_envio', { p_codigo: e.codigo, p_motivo: 'Anulado desde Envíos' }); toast(e.codigo + ' anulado. Los paquetes regresaron a bodega.'); await cargarOficina(); }, true); return; }
       case 'llenarBase': { if (!S.dist.disponible) { toast('Falta correr el SQL 06 en Supabase.'); return; }
         const F = S.dist.fecha; const dia = diaSemana(F); const filas = [];
-        for (const su of S.suc) { const pl = S.plan[su.id]; const toca = pl.days.includes(dia);
+        for (const su of S.suc) { const pl = S.plan[su.id]; const toca = pl.days.includes(dia); if (envioDe(su.id, F) || listoDe(F, su.id)) continue;
           for (const [pid, n] of Object.entries(pl.items)) { const p = S.P[pid]; if (!p?.activo || !(n > 0)) continue;
             if (p.categoria_id !== 'coc' && !toca) continue;
             if (S.pedidos[F]?.[su.id]?.[pid] != null) continue;
