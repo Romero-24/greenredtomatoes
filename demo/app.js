@@ -542,7 +542,7 @@ async function guardarPedido(s, pid, n) {
 }
 function refrescarTotalesPedido(s, pid) {
   const F = S.dist.fecha; const v = S.pedidos[F]?.[s]?.[pid] || 0;
-  const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? (tt.dataset.solo ? '' : '= ') + (R(s, pid) + v) : '';
+  const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? (tt.dataset.solo ? '' : '= ') + (R(s, pid) + v) : ''; if (tt?.dataset.solo) tt.closest('tr')?.classList.toggle('oc-en', !!v);
   const tr = $(`tr-${pid}`); if (tr) tr.textContent = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)) || '';
   const tc = $(`tc-${s}`); if (tc) tc.textContent = pedidoUnidades(F, s) || ''; const bl = document.querySelector(`[data-act="dListo"][data-v="${s}"]`); if (bl) bl.disabled = !(pedidoUnidades(F, s) > 0);
 }
