@@ -176,3 +176,8 @@ details summary{cursor:pointer;color:var(--muted)}
 .oc-tot{border-top:1px solid var(--line);padding-top:10px;text-align:right;font-weight:600}
 tr.oc-en td{background:var(--olive-soft)}
 .oc-ya{font-weight:600;color:var(--olive);white-space:nowrap}
+.oc-grupo { display:flex; justify-content:space-between; align-items:baseline; font-weight:600; font-size:.9rem; padding:8px 2px 2px; border-bottom:1px solid var(--line, #e5e5e5); }
+.oc-grupo span { font-weight:400; font-size:.8rem; color:var(--muted, #777); }
+.oc-grupo.falta { color:#c0392b; }
+.oc-item select.oc-prov { display:block; margin-top:4px; max-width:100%; font-size:.8rem; padding:3px 6px; }
+.oc-item select.oc-prov.falta { border-color:#c0392b; }

@@ -88,7 +88,7 @@ const S = {
   sem: { lunes: null, suc: 'merliot', modo: 'resumen', rows: null, cargando: false },
   asis: { periodo: 'hoy', suc: 'todas', rows: null, urls: {}, cargando: false, err: '' },
   ing: { prov: null, qty: {}, cat: 'beb' }, pk: { pid: null, n: 1, last: [] }, env: { suc: 'soho', codes: [], scan: '' },
-  compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, cat: 'beb', buscar: '' }, ocAbierta: null,
+  compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, provDe: {}, cat: 'beb', buscar: '' }, ocAbierta: null,
   arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
   met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
   planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc' }, pedidos: {}, recetas: {}, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
@@ -301,18 +301,24 @@ function vCompras() {
   const own = isOwner(); const O = S.oc;
   if (!S.comprasOk) return head('Compras', 'Pedidos a proveedor', '') + sinSQL14;
   if (!O.prov) O.prov = S.provs.find(p => p.nombre !== 'Cocina central')?.id;
+  O.provDe ??= {};
   const list = O.buscar ? activos().filter(p => norm(p.nombre).includes(norm(O.buscar))) : activos().filter(p => p.categoria_id === O.cat);
   const elegidos = Object.entries(O.qty).filter(([, n]) => +n > 0);
   const estimado = sum(elegidos.map(([pid, n]) => +n * (S.costos[pid] || 0)));
   const editando = O.editando ? S.compras.find(c => c.id === O.editando) : null;
-  const provNom = S.provs.find(p => p.id === +O.prov)?.nombre || '';
-  const nuevo = own ? `<section class="panel stack" id="ocform"><div class="panel-h" style="margin:0"><h2>${editando ? 'Editar pedido ' + h(editando.codigo) : 'Nuevo pedido'}</h2>${editando ? '<button class="btn" data-act="ocEditNo">Cancelar edición</button>' : '<span class="muted small">Un pedido = un proveedor con todos sus productos.</span>'}</div>
+  const provsOrd = S.provs.filter(p => p.nombre !== 'Cocina central').sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const provNom = id => S.provs.find(p => p.id === +id)?.nombre || '';
+  const sinProv = editando ? 0 : elegidos.filter(([pid]) => !O.provDe[pid]).length;
+  const grupos = {}; for (const [pid, n] of elegidos) { const g = editando ? O.prov : (O.provDe[pid] || ''); (grupos[g] ??= []).push([pid, n]); }
+  const ordenG = Object.keys(grupos).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : provNom(a).localeCompare(provNom(b))));
+  const itemOc = ([pid, n]) => `<div class="oc-item"><span class="nm">${h(S.P[pid]?.nombre)}${S.costos[pid] != null ? `<br><span class="muted small">${money(S.costos[pid])} c/u</span>` : ''}${editando ? '' : `<select class="oc-prov${O.provDe[pid] ? '' : ' falta'}" data-key="oc.provDe.${pid}" aria-label="Proveedor de ${h(S.P[pid]?.nombre)}"><option value="">Elegir proveedor…</option>${provsOrd.map(p => `<option value="${p.id}"${+O.provDe[pid] === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select>`}</span>${stepper('oc.qty.' + pid, n)}<button class="x" data-act="ocQuitar" data-v="${pid}" aria-label="Quitar ${h(S.P[pid]?.nombre)}">×</button></div>`;
+  const nuevo = own ? `<section class="panel stack" id="ocform"><div class="panel-h" style="margin:0"><h2>${editando ? 'Editar pedido ' + h(editando.codigo) : 'Nuevo pedido'}</h2>${editando ? '<button class="btn" data-act="ocEditNo">Cancelar edición</button>' : '<span class="muted small">Puede mezclar proveedores: al guardar se hace un pedido para cada uno.</span>'}</div>
    <div class="row" style="align-items:flex-end;gap:12px">
-    <div class="field" style="min-width:220px"><label for="ocprov">1 · Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${S.provs.filter(p => p.nombre !== 'Cocina central').sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>
+    ${editando ? `<div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${provsOrd.map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>` : ''}
     <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}" min="${hoy()}"></div>
     <div class="field" style="flex:1;min-width:200px"><label for="ocnota">Nota (opcional)</label><input id="ocnota" data-key="oc.nota" value="${h(O.nota)}" placeholder="Ej. Pedir factura a nombre de…"></div></div>
    <div class="oc-grid">
-    <div class="stack" style="min-width:0"><span class="eyebrow">2 · Agregue los productos</span>
+    <div class="stack" style="min-width:0"><span class="eyebrow">${editando ? '' : '1 · '}Agregue los productos</span>
      <div class="row"><input id="ocbuscar" data-buscar="oc" value="${h(O.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:160px"></div>
      <div class="chips">${S.cats.map(c => `<button class="chip" data-act="occat" data-v="${c.id}" aria-pressed="${O.cat === c.id && !O.buscar}">${h(c.nombre)}</button>`).join('')}</div>
      <div class="tbl-wrap" style="max-height:56vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">En bodega</th><th class="r">Costo</th><th class="r"></th></tr></thead><tbody>
@@ -320,11 +326,11 @@ function vCompras() {
      </tbody></table></div>
      <div class="row small"><span class="muted">¿No está en la lista?</span><button class="linkbtn" data-act="ocNuevo">Agregarlo en Productos →</button></div>
     </div>
-    <aside class="oc-cart stack"><div class="panel-h" style="margin:0"><h3>Este pedido${provNom ? ' · ' + h(provNom) : ''}</h3><span class="muted small">${elegidos.length} productos</span></div>
-     ${elegidos.length ? `<div class="oc-items">${elegidos.map(([pid, n]) => `<div class="oc-item"><span class="nm">${h(S.P[pid]?.nombre)}${S.costos[pid] != null ? `<br><span class="muted small">${money(S.costos[pid])} c/u</span>` : ''}</span>${stepper('oc.qty.' + pid, n)}<button class="x" data-act="ocQuitar" data-v="${pid}" aria-label="Quitar ${h(S.P[pid]?.nombre)}">×</button></div>`).join('')}</div>`
+    <aside class="oc-cart stack"><div class="panel-h" style="margin:0"><h3>${editando ? 'Este pedido · ' + h(provNom(O.prov)) : '2 · Este pedido'}</h3><span class="muted small">${elegidos.length} productos</span></div>
+     ${elegidos.length ? `<div class="oc-items">${ordenG.map(g => `${editando ? '' : `<div class="oc-grupo${g ? '' : ' falta'}">${g ? h(provNom(g)) : 'Falta elegir proveedor'}<span>${grupos[g].length} ${grupos[g].length === 1 ? 'producto' : 'productos'}</span></div>`}${grupos[g].map(itemOc).join('')}`).join('')}</div>${editando ? '' : `<div class="row small" style="justify-content:space-between"><span class="muted">${sinProv ? `<b class="neg">${sinProv} sin proveedor</b>` : (Object.keys(grupos).length > 1 ? `Se harán ${Object.keys(grupos).length} pedidos, uno por proveedor` : '1 pedido')}</span><button class="linkbtn" data-act="provIr">+ Nuevo proveedor</button></div>`}`
        : '<div class="note small">Todavía no hay productos. Tóquelos a la izquierda con <b>+ Agregar</b>; puede buscar y cambiar de categoría sin perder lo que ya agregó.</div>'}
      <div class="oc-tot"><span class="muted" id="octot">${sum(elegidos.map(([, n]) => +n))} unidades${estimado ? ' · aprox. ' + money(estimado) : ''}</span></div>
-     <button class="btn primary" data-act="ocCrear" id="ocbtn" ${elegidos.length ? '' : 'disabled'}>${editando ? 'Guardar cambios' : 'Guardar pedido'}</button>
+     <button class="btn primary" data-act="ocCrear" id="ocbtn" ${elegidos.length && !sinProv ? '' : 'disabled'}>${editando ? 'Guardar cambios' : Object.keys(grupos).length > 1 && !sinProv ? `Guardar ${Object.keys(grupos).length} pedidos` : 'Guardar pedido'}</button>
     </aside>
    </div>
   </section>` : '';
@@ -1384,24 +1390,34 @@ document.addEventListener('click', async ev => {
           const { error } = await sb.from('proveedores').delete().eq('id', p.id);
           if (error) throw new Error(/foreign|violates/i.test(error.message) ? 'Tiene ingresos o pedidos registrados: no se puede quitar. Puede cambiarle el nombre.' : error.message);
           toast(h(p.nombre) + ' quitado.'); await cargarOficina(); }, true); return; }
-      case 'ocAdd': S.oc.qty[v] = '1'; break;
-      case 'ocQuitar': delete S.oc.qty[v]; break;
+      case 'ocAdd': { S.oc.qty[v] = '1'; S.oc.provDe ??= {}; if (!S.oc.provDe[v]) { const c = S.compras.find(c => c.estado !== 'cancelada' && c.compra_items.some(i => i.producto_id === +v)); if (c) S.oc.provDe[v] = String(c.proveedor_id); } break; }
+      case 'ocQuitar': delete S.oc.qty[v]; delete S.oc.provDe?.[v]; break;
       case 'ocEditar': { const c = S.compras.find(x => x.id === +v); S.oc = { ...S.oc, editando: c.id, prov: c.proveedor_id, esperada: c.fecha_esperada || '', nota: c.nota || '', buscar: '', qty: Object.fromEntries(c.compra_items.map(i => [i.producto_id, String(i.cantidad)])) };
         render(); $('ocform')?.scrollIntoView({ block: 'start' }); return; }
-      case 'ocEditNo': S.oc = { ...S.oc, editando: null, qty: {}, nota: '', esperada: '', buscar: '' }; break;
+      case 'ocEditNo': S.oc = { ...S.oc, editando: null, qty: {}, provDe: {}, nota: '', esperada: '', buscar: '' }; break;
       case 'ocVer': S.ocAbierta = S.ocAbierta === +v ? null : +v; break;
       case 'ocRecibir': S.ing.compra = String(v); S.ing.qty = {}; S.ing.buscar = ''; S.view = 'ingreso'; window.scrollTo(0, 0); break;
       case 'ocCancelar': { const c = S.compras.find(x => x.id === +v);
         confirmar('Cancelar ' + c.codigo, `El pedido a <b>${h(c.proveedores?.nombre)}</b> queda cancelado y ya no aparece en Ingreso a bodega.`, 'Cancelar pedido', async () => {
           await q(sb.from('compras').update({ estado: 'cancelada' }).eq('id', c.id)); toast(h(c.codigo) + ' cancelado.'); await cargarOficina(); }, true); return; }
       case 'ocCrear': { const O = S.oc; const items = Object.entries(O.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, cantidad: +n }));
-        const prov = S.provs.find(p => p.id === +O.prov);
-        confirmar('Guardar pedido', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades a <b>${h(prov?.nombre)}</b>${O.esperada ? ', llega el ' + fFecha(O.esperada) : ''}.`, 'Guardar pedido', async () => {
-          let cod; if (O.editando) { const c = S.compras.find(x => x.id === O.editando); cod = c.codigo;
+        const nomP = id => S.provs.find(p => p.id === +id)?.nombre || '';
+        const lleg = O.esperada ? ', llega el ' + fFecha(O.esperada) : '';
+        if (O.editando) { const c = S.compras.find(x => x.id === O.editando);
+          confirmar('Guardar cambios', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades a <b>${h(nomP(O.prov))}</b>${lleg}.`, 'Guardar cambios', async () => {
             await q(sb.from('compras').update({ proveedor_id: +O.prov, fecha_esperada: O.esperada || null, nota: (O.nota || '').trim() || null }).eq('id', c.id));
             await q(sb.from('compra_items').delete().eq('compra_id', c.id)); await q(sb.from('compra_items').insert(items.map(i => ({ compra_id: c.id, ...i }))));
-          } else cod = await rpc('crear_compra', { p_proveedor: +O.prov, p_fecha_esperada: O.esperada || null, p_nota: O.nota || '', p_items: items });
-          S.oc = { ...S.oc, editando: null, qty: {}, nota: '', esperada: '', buscar: '' }; toast(h(cod) + ' guardado.'); await cargarOficina(); });
+            S.oc = { ...S.oc, editando: null, qty: {}, provDe: {}, nota: '', esperada: '', buscar: '' }; toast(h(c.codigo) + ' guardado.'); await cargarOficina(); });
+          return; }
+        if (items.some(i => !O.provDe?.[i.producto_id])) { toast('Elija el proveedor de cada producto.'); return; }
+        const grupos = {}; for (const i of items) (grupos[O.provDe[i.producto_id]] ??= []).push(i);
+        const lista = Object.entries(grupos).sort((a, b) => nomP(a[0]).localeCompare(nomP(b[0])));
+        const n = lista.length;
+        confirmar(n > 1 ? `Guardar ${n} pedidos` : 'Guardar pedido', (n > 1 ? `Se hará un pedido para cada proveedor${lleg}:` : `Pedido${lleg}:`) + `<ul style="margin:8px 0 0;padding-left:18px">${lista.map(([p, its]) => `<li><b>${h(nomP(p))}</b>: ${its.length} ${its.length === 1 ? 'producto' : 'productos'}, ${sum(its.map(i => i.cantidad))} ${sum(its.map(i => i.cantidad)) === 1 ? 'unidad' : 'unidades'}</li>`).join('')}</ul>`, n > 1 ? `Guardar ${n} pedidos` : 'Guardar pedido', async () => {
+          const hechos = [];
+          try { for (const [p, its] of lista) { hechos.push(await rpc('crear_compra', { p_proveedor: +p, p_fecha_esperada: O.esperada || null, p_nota: O.nota || '', p_items: its })); for (const i of its) { delete O.qty[i.producto_id]; delete O.provDe[i.producto_id]; } } }
+          finally { if (hechos.length) { if (!Object.keys(O.qty).length) S.oc = { ...S.oc, nota: '', esperada: '', buscar: '' }; toast(hechos.map(h).join(', ') + (hechos.length > 1 ? ' guardados.' : ' guardado.')); await cargarOficina(); } }
+        });
         return; }
       case 'genPk': {
         const p = S.P[S.pk.pid]; const n = +S.pk.n;
@@ -1658,7 +1674,7 @@ document.addEventListener('change', async ev => {
   const k = ev.target.dataset.key; if (!k) return;
   if (k === 'pk.pid') { S.pk.pid = +ev.target.value; S.pk.last = []; render(); }
   if (k === 'pk.n') { if (!(+S.pk.n > 0)) S.pk.n = '1'; render(); }
-  if (k.startsWith('oc.qty') || k === 'oc.prov') { render(); return; }
+  if (k.startsWith('oc.qty') || k === 'oc.prov' || k.startsWith('oc.provDe')) { render(); return; }
   if (k === 'np.cat' || k === 'ing.compra') { if (k === 'ing.compra') { S.ing.qty = {}; S.ing.buscar = ''; } render(); }
   if (k === 'planAdd' && ev.target.value) { S.plan[S.planEdit].items[ev.target.value] = 1; render(); }
   if (k.startsWith('visit.counts') || k.startsWith('plan.')) render();
