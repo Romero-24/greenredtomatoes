@@ -165,3 +165,14 @@ details summary{cursor:pointer;color:var(--muted)}
 .met-leg i,.met-dot{display:inline-block;width:10px;height:10px;border-radius:50%}
 .met-dot{margin-right:8px}
 .prov-in{height:36px;min-width:240px;max-width:420px;width:100%;font-weight:600}
+
+/* Pedido a proveedor: catálogo + "Este pedido" */
+.oc-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:20px;align-items:start}
+@media (max-width:980px){.oc-grid{grid-template-columns:1fr}}
+.oc-cart{position:sticky;top:76px;border:1px solid var(--line-strong);border-radius:16px;padding:16px;background:#FFFFFF}
+.oc-items{display:flex;flex-direction:column;max-height:46vh;overflow:auto}
+.oc-item{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:8px 0}
+.oc-item .nm{flex:1;font-weight:600;color:var(--ink);line-height:1.25;min-width:0}
+.oc-tot{border-top:1px solid var(--line);padding-top:10px;text-align:right;font-weight:600}
+tr.oc-en td{background:var(--olive-soft)}
+.oc-ya{font-weight:600;color:var(--olive);white-space:nowrap}

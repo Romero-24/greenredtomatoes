@@ -304,25 +304,35 @@ function vCompras() {
   const list = O.buscar ? activos().filter(p => norm(p.nombre).includes(norm(O.buscar))) : activos().filter(p => p.categoria_id === O.cat);
   const elegidos = Object.entries(O.qty).filter(([, n]) => +n > 0);
   const estimado = sum(elegidos.map(([pid, n]) => +n * (S.costos[pid] || 0)));
-  const nuevo = own ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Nuevo pedido</h2><span class="muted small">Ricardo lo verá en "Ingreso a bodega" cuando llegue la mercadería.</span></div>
+  const editando = O.editando ? S.compras.find(c => c.id === O.editando) : null;
+  const provNom = S.provs.find(p => p.id === +O.prov)?.nombre || '';
+  const nuevo = own ? `<section class="panel stack" id="ocform"><div class="panel-h" style="margin:0"><h2>${editando ? 'Editar pedido ' + h(editando.codigo) : 'Nuevo pedido'}</h2>${editando ? '<button class="btn" data-act="ocEditNo">Cancelar edición</button>' : '<span class="muted small">Un pedido = un proveedor con todos sus productos.</span>'}</div>
    <div class="row" style="align-items:flex-end;gap:12px">
-    <div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${S.provs.filter(p => p.nombre !== 'Cocina central').sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>
+    <div class="field" style="min-width:220px"><label for="ocprov">1 · Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${S.provs.filter(p => p.nombre !== 'Cocina central').sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>
     <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}" min="${hoy()}"></div>
     <div class="field" style="flex:1;min-width:200px"><label for="ocnota">Nota (opcional)</label><input id="ocnota" data-key="oc.nota" value="${h(O.nota)}" placeholder="Ej. Pedir factura a nombre de…"></div></div>
-   <div class="row"><input id="ocbuscar" data-buscar="oc" value="${h(O.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
-    <div class="chips">${S.cats.map(c => `<button class="chip" data-act="occat" data-v="${c.id}" aria-pressed="${O.cat === c.id && !O.buscar}">${h(c.nombre)}</button>`).join('')}</div></div>
-   <div class="tbl-wrap" style="max-height:52vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">En bodega</th><th class="r">Costo</th><th class="r">Pedir (unidades)</th></tr></thead><tbody>
-   ${list.map(p => `<tr><td>${prodCell(p)}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td><td class="r muted">${S.costos[p.id] == null ? '—' : money(S.costos[p.id])}</td><td class="r">${stepper('oc.qty.' + p.id, O.qty[p.id])}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${O.buscar ? `No hay ningún producto que se llame "${h(O.buscar)}".` : 'Sin productos.'}</td></tr>`}
-   </tbody></table></div>
-   <div class="row small"><span class="muted">¿No está en la lista?</span><button class="linkbtn" data-act="ocNuevo">Agregarlo en Productos →</button><span class="muted">Al guardarlo regresa a este pedido.</span></div>
-   ${elegidos.length ? `<div class="desp-items">${elegidos.map(([pid, n]) => `<span class="chip">${h(S.P[pid]?.nombre)} <b>×${n}</b></span>`).join('')}</div>` : ''}
-   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="octot">${elegidos.length} productos · ${sum(elegidos.map(([, n]) => +n))} unidades${estimado ? ' · aprox. ' + money(estimado) : ''}</span><button class="btn primary" data-act="ocCrear" id="ocbtn" ${elegidos.length ? '' : 'disabled'}>Guardar pedido</button></div>
+   <div class="oc-grid">
+    <div class="stack" style="min-width:0"><span class="eyebrow">2 · Agregue los productos</span>
+     <div class="row"><input id="ocbuscar" data-buscar="oc" value="${h(O.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:160px"></div>
+     <div class="chips">${S.cats.map(c => `<button class="chip" data-act="occat" data-v="${c.id}" aria-pressed="${O.cat === c.id && !O.buscar}">${h(c.nombre)}</button>`).join('')}</div>
+     <div class="tbl-wrap" style="max-height:56vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">En bodega</th><th class="r">Costo</th><th class="r"></th></tr></thead><tbody>
+     ${list.map(p => { const en = +O.qty[p.id] > 0; return `<tr class="${en ? 'oc-en' : ''}"><td>${prodCell(p)}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td><td class="r muted">${S.costos[p.id] == null ? '—' : money(S.costos[p.id])}</td><td class="r">${en ? `<span class="oc-ya">✓ ${O.qty[p.id]} en el pedido</span>` : `<button class="btn" data-act="ocAdd" data-v="${p.id}">+ Agregar</button>`}</td></tr>`; }).join('') || `<tr><td colspan="4" class="muted">${O.buscar ? `No hay ningún producto que se llame "${h(O.buscar)}".` : 'Sin productos.'}</td></tr>`}
+     </tbody></table></div>
+     <div class="row small"><span class="muted">¿No está en la lista?</span><button class="linkbtn" data-act="ocNuevo">Agregarlo en Productos →</button></div>
+    </div>
+    <aside class="oc-cart stack"><div class="panel-h" style="margin:0"><h3>Este pedido${provNom ? ' · ' + h(provNom) : ''}</h3><span class="muted small">${elegidos.length} productos</span></div>
+     ${elegidos.length ? `<div class="oc-items">${elegidos.map(([pid, n]) => `<div class="oc-item"><span class="nm">${h(S.P[pid]?.nombre)}${S.costos[pid] != null ? `<br><span class="muted small">${money(S.costos[pid])} c/u</span>` : ''}</span>${stepper('oc.qty.' + pid, n)}<button class="x" data-act="ocQuitar" data-v="${pid}" aria-label="Quitar ${h(S.P[pid]?.nombre)}">×</button></div>`).join('')}</div>`
+       : '<div class="note small">Todavía no hay productos. Tóquelos a la izquierda con <b>+ Agregar</b>; puede buscar y cambiar de categoría sin perder lo que ya agregó.</div>'}
+     <div class="oc-tot"><span class="muted" id="octot">${sum(elegidos.map(([, n]) => +n))} unidades${estimado ? ' · aprox. ' + money(estimado) : ''}</span></div>
+     <button class="btn primary" data-act="ocCrear" id="ocbtn" ${elegidos.length ? '' : 'disabled'}>${editando ? 'Guardar cambios' : 'Guardar pedido'}</button>
+    </aside>
+   </div>
   </section>` : '';
   const filas = S.compras.map(c => { const rec = recibidoCompra(c); const pedU = sum(c.compra_items.map(i => i.cantidad)); const recU = sum(c.compra_items.map(i => Math.min(rec[i.producto_id] || 0, i.cantidad)));
     const abierta = S.ocAbierta === c.id;
     const det = abierta ? `<tr><td colspan="8"><div class="edit-box"><table><thead><tr><th>Producto</th><th class="r">Pedido</th><th class="r">Llegó</th><th class="r">Falta</th></tr></thead><tbody>${c.compra_items.map(i => { const r = rec[i.producto_id] || 0; const f = i.cantidad - r; return `<tr><td>${h(S.P[i.producto_id]?.nombre)}</td><td class="r">${i.cantidad}</td><td class="r">${r || '<span class="muted">0</span>'}</td><td class="r ${f > 0 ? 'neg' : ''}">${f > 0 ? f : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table>${c.nota ? `<p class="muted small" style="margin:0">Nota: ${h(c.nota)}</p>` : ''}</div></td></tr>` : '';
     return `<tr><td class="mono">${h(c.codigo)}</td><td><b>${h(c.proveedores?.nombre)}</b></td><td>${fFecha(c.fecha)}<br><span class="muted small">${h(c.creada_por)}</span></td><td>${c.fecha_esperada ? fFecha(c.fecha_esperada) : '<span class="muted">—</span>'}${c.fecha_esperada && c.fecha_esperada < hoy() && (c.estado === 'pedida' || c.estado === 'parcial') ? ' <span class="pill bad">atrasado</span>' : ''}</td><td class="r">${c.compra_items.length} · ${recU}/${pedU} u</td><td>${ST_OC[c.estado] || h(c.estado)}</td>
-     <td class="r" style="white-space:nowrap"><button class="btn" data-act="ocVer" data-v="${c.id}">${abierta ? 'Ocultar' : 'Ver'}</button>${c.estado === 'pedida' || c.estado === 'parcial' ? ` <button class="btn primary" data-act="ocRecibir" data-v="${c.id}">Recibir</button>${own && c.estado === 'pedida' ? ` <button class="btn danger" data-act="ocCancelar" data-v="${c.id}">Cancelar</button>` : ''}` : ''}</td></tr>${det}`; }).join('');
+     <td class="r" style="white-space:nowrap"><button class="btn" data-act="ocVer" data-v="${c.id}">${abierta ? 'Ocultar' : 'Ver'}</button>${c.estado === 'pedida' || c.estado === 'parcial' ? ` <button class="btn primary" data-act="ocRecibir" data-v="${c.id}">Recibir</button>${own && c.estado === 'pedida' ? ` <button class="btn" data-act="ocEditar" data-v="${c.id}">Editar</button> <button class="btn danger" data-act="ocCancelar" data-v="${c.id}">Cancelar</button>` : ''}` : ''}</td></tr>${det}`; }).join('');
   return head('Compras', 'Pedidos a proveedor', own ? 'Lo que la dueña le pide a cada proveedor. Cuando llega, bodega lo cuenta en "Ingreso a bodega" contra este pedido y se ve qué faltó.' : 'Los pedidos que hizo la dueña. Cuando llegue la mercadería, toque Recibir y cuéntela.') + nuevo + `
   <section class="panel"><div class="panel-h"><h2>Pedidos</h2><span class="muted small">${comprasAbiertas().length} pendientes de llegar</span></div><div class="tbl-wrap"><table><thead><tr><th>Pedido</th><th>Proveedor</th><th>Hecho</th><th>Llega</th><th class="r">Productos · llegó</th><th>Estado</th><th></th></tr></thead><tbody>${filas || '<tr><td colspan="7" class="muted">Todavía no hay pedidos.</td></tr>'}</tbody></table></div></section>`;
 }
@@ -1346,7 +1356,7 @@ document.addEventListener('click', async ev => {
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
       case 'view': S.view = v; S.modal = null; S.volver = null; window.scrollTo(0, 0); if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
-      case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); return; }
+      case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'closeIng': {
         const items = Object.entries(S.ing.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, unidades: +n }));
@@ -1374,6 +1384,11 @@ document.addEventListener('click', async ev => {
           const { error } = await sb.from('proveedores').delete().eq('id', p.id);
           if (error) throw new Error(/foreign|violates/i.test(error.message) ? 'Tiene ingresos o pedidos registrados: no se puede quitar. Puede cambiarle el nombre.' : error.message);
           toast(h(p.nombre) + ' quitado.'); await cargarOficina(); }, true); return; }
+      case 'ocAdd': S.oc.qty[v] = '1'; break;
+      case 'ocQuitar': delete S.oc.qty[v]; break;
+      case 'ocEditar': { const c = S.compras.find(x => x.id === +v); S.oc = { ...S.oc, editando: c.id, prov: c.proveedor_id, esperada: c.fecha_esperada || '', nota: c.nota || '', buscar: '', qty: Object.fromEntries(c.compra_items.map(i => [i.producto_id, String(i.cantidad)])) };
+        render(); $('ocform')?.scrollIntoView({ block: 'start' }); return; }
+      case 'ocEditNo': S.oc = { ...S.oc, editando: null, qty: {}, nota: '', esperada: '', buscar: '' }; break;
       case 'ocVer': S.ocAbierta = S.ocAbierta === +v ? null : +v; break;
       case 'ocRecibir': S.ing.compra = String(v); S.ing.qty = {}; S.ing.buscar = ''; S.view = 'ingreso'; window.scrollTo(0, 0); break;
       case 'ocCancelar': { const c = S.compras.find(x => x.id === +v);
@@ -1382,8 +1397,11 @@ document.addEventListener('click', async ev => {
       case 'ocCrear': { const O = S.oc; const items = Object.entries(O.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, cantidad: +n }));
         const prov = S.provs.find(p => p.id === +O.prov);
         confirmar('Guardar pedido', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades a <b>${h(prov?.nombre)}</b>${O.esperada ? ', llega el ' + fFecha(O.esperada) : ''}.`, 'Guardar pedido', async () => {
-          const cod = await rpc('crear_compra', { p_proveedor: +O.prov, p_fecha_esperada: O.esperada || null, p_nota: O.nota || '', p_items: items });
-          S.oc = { ...S.oc, qty: {}, nota: '', esperada: '', buscar: '' }; toast(h(cod) + ' guardado.'); await cargarOficina(); });
+          let cod; if (O.editando) { const c = S.compras.find(x => x.id === O.editando); cod = c.codigo;
+            await q(sb.from('compras').update({ proveedor_id: +O.prov, fecha_esperada: O.esperada || null, nota: (O.nota || '').trim() || null }).eq('id', c.id));
+            await q(sb.from('compra_items').delete().eq('compra_id', c.id)); await q(sb.from('compra_items').insert(items.map(i => ({ compra_id: c.id, ...i }))));
+          } else cod = await rpc('crear_compra', { p_proveedor: +O.prov, p_fecha_esperada: O.esperada || null, p_nota: O.nota || '', p_items: items });
+          S.oc = { ...S.oc, editando: null, qty: {}, nota: '', esperada: '', buscar: '' }; toast(h(cod) + ' guardado.'); await cargarOficina(); });
         return; }
       case 'genPk': {
         const p = S.P[S.pk.pid]; const n = +S.pk.n;
@@ -1592,7 +1610,7 @@ function despues(k) {
     document.querySelectorAll('[data-act="cdcat"]').forEach(c => { const ps = prods.filter(p => p.categoria_id === c.dataset.v); c.textContent = `${S.cats.find(x => x.id === c.dataset.v)?.nombre} · ${ps.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length}/${ps.length}`; }); }
   if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; $('ingbtn').disabled = !tot; }
   if (k.startsWith('oc.qty')) { const el = Object.entries(S.oc.qty).filter(([, n]) => +n > 0); const est = sum(el.map(([pid, n]) => +n * (S.costos[pid] || 0)));
-    const t = $('octot'); if (t) t.textContent = `${el.length} productos · ${sum(el.map(([, n]) => +n))} unidades${est ? ' · aprox. ' + money(est) : ''}`; const b = $('ocbtn'); if (b) b.disabled = !el.length; }
+    const t = $('octot'); if (t) t.textContent = `${sum(el.map(([, n]) => +n))} unidades${est ? ' · aprox. ' + money(est) : ''}`; const b = $('ocbtn'); if (b) b.disabled = !el.length; }
   if (k.startsWith('arm.qty')) { const [, , su] = k.split('.'); const t = $('armtot-' + su); if (t) t.textContent = sum(Object.values(S.arm.qty[su] || {}).map(x => +x || 0)) + ' unidades'; }
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
@@ -1640,6 +1658,7 @@ document.addEventListener('change', async ev => {
   const k = ev.target.dataset.key; if (!k) return;
   if (k === 'pk.pid') { S.pk.pid = +ev.target.value; S.pk.last = []; render(); }
   if (k === 'pk.n') { if (!(+S.pk.n > 0)) S.pk.n = '1'; render(); }
+  if (k.startsWith('oc.qty') || k === 'oc.prov') { render(); return; }
   if (k === 'np.cat' || k === 'ing.compra') { if (k === 'ing.compra') { S.ing.qty = {}; S.ing.buscar = ''; } render(); }
   if (k === 'planAdd' && ev.target.value) { S.plan[S.planEdit].items[ev.target.value] = 1; render(); }
   if (k.startsWith('visit.counts') || k.startsWith('plan.')) render();
