@@ -547,6 +547,21 @@ const manana = () => addDays(hoy(), 1);
 const pedidoDe = (f, s) => (S.pedidos[f] ||= {})[s] ||= {};
 const pedidoUnidades = (f, s) => sum(Object.values(S.pedidos[f]?.[s] || {}));
 const R = (s, pid) => S.exist[s]?.[pid] ?? 0;
+// Bodega: lo que queda libre de un producto para una fecha, descontando lo ya asignado en otras distribuciones sin armar.
+// Cocina no cuenta: se produce para cada día y se registra al armar.
+const esCocina = pid => S.P[pid]?.categoria_id === 'coc';
+function libreBodega(pid, F, sinSuc) {
+  let n = S.stock[pid]?.sueltas ?? 0;
+  for (const [f, porSuc] of Object.entries(S.pedidos)) { if (f < hoy()) continue;
+    for (const [su, it] of Object.entries(porSuc || {})) { if (f === F && su === sinSuc) continue; if (envioDe(su, f)) continue; n -= +it?.[pid] || 0; } }
+  return n;
+}
+// Productos de una fecha cuyo total (sucursales sin armar) pasa lo que hay en bodega
+function excesosBodega(F) {
+  const pids = new Set(S.suc.filter(x => !envioDe(x.id, F)).flatMap(x => Object.keys(S.pedidos[F]?.[x.id] || {}).map(Number)));
+  return [...pids].filter(pid => !esCocina(pid)).map(pid => ({ pid, falta: -libreBodega(pid, F) })).filter(x => x.falta > 0);
+}
+const bodegaCelda = (pid, F, su) => { if (esCocina(pid)) return '<span class="muted small">cocina</span>'; const n = libreBodega(pid, F, su); return `<span class="${n <= 0 ? 'neg' : ''}">${n}</span>`; };
 const selFecha = (key, F) => `<div class="row fecha-sel"><div class="seg2">${[[hoy(), 'Hoy'], [manana(), 'Mañana']].map(([f, l]) => `<button data-act="setFecha" data-k="${key}" data-v="${f}" aria-pressed="${F === f}">${l}</button>`).join('')}</div><input type="date" class="fecha-in" data-fecha="${key}" value="${F}" aria-label="Elegir otra fecha"><b class="fecha-txt">${DAYN[diaSemana(F)]} ${new Date(F + 'T12:00:00').getDate()} ${MESES[new Date(F + 'T12:00:00').getMonth()]}</b></div>`;
 const envioDe = (s, f) => S.envios.find(e => e.sucursal_id === s && e.fecha === f && (e.origen === 'pedido' || e.origen === 'plan'));
 function vDistrib() {
@@ -573,8 +588,9 @@ function pasos(actual, F) {
     ['envios', 'irEnvios', 'Enviar y recibir', envs.length ? `${salieron} salieron · ${recibidos} recibidos` : 'Nada armado todavía']];
   return `<nav class="flujo" aria-label="Pasos del ${fFecha(F)}">${P.map(([v, act, t, d], i) => `<button class="fpaso${v === actual ? ' on' : ''}" data-act="${act}" data-v="${F}"${v === actual ? ' aria-current="step"' : ''}><span class="pn">${i + 1}</span><span class="pt"><b>${t}</b><small>${d}</small></span></button>`).join('<span class="fflecha" aria-hidden="true">→</span>')}</nav>`;
 }
+const avisoExcesos = F => { const ex = excesosBodega(F); return ex.length ? `<div class="err"><b>No alcanza en bodega</b> para el ${fFecha(F)}: ${ex.map(x => `${h(S.P[x.pid]?.nombre)} (faltan ${x.falta})`).join(', ')}. Baje las cantidades o registre el ingreso a bodega antes de mandar a armar.</div>` : ''; };
 const porMandar = F => S.suc.filter(x => pedidoUnidades(F, x.id) > 0 && !listoDe(F, x.id) && !envioDe(x.id, F));
-const botonListo = F => { const n = porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
+const botonListo = F => { const n = excesosBodega(F).length ? 0 : porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
 function vPedido() {
   const F = S.dist.fecha; const cat = S.dist.cat; const pasado = F < hoy();
   if (!S.pedCargados[F]) asegurarPedidos(F);
@@ -602,7 +618,7 @@ function vPedido() {
       const cells = S.suc.map(x => { const v = S.pedidos[F]?.[x.id]?.[p.id]; const r = R(x.id, p.id);
         return `<td class="pcell"><span class="rr ${r > 0 ? 'has' : ''}" title="Tiene ahora">${r}R</span><input data-ped="${x.id}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(x.nombre)}" ${bloq(x.id) ? 'disabled' : ''}><span class="tt" id="tt-${x.id}-${p.id}">${v ? '= ' + (r + v) : ''}</span></td>`; }).join('');
       const tot = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0));
-      return `<tr><td class="stick">${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td>${cells}<td class="r"><b id="tr-${p.id}">${tot || ''}</b></td></tr>`;
+      return `<tr><td class="stick">${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td>${cells}<td class="r"><b id="tr-${p.id}" class="${!esCocina(p.id) && libreBodega(p.id, F) < 0 ? 'neg' : ''}">${tot || ''}</b><br><span class="muted small" id="bdt-${p.id}">${esCocina(p.id) ? 'cocina' : 'de ' + (libreBodega(p.id, F) + sum(S.suc.filter(z => !envioDe(z.id, F)).map(z => S.pedidos[F]?.[z.id]?.[p.id] || 0))) + ' en bodega'}</span></td></tr>`;
     }).join('');
     cuerpo = `<p class="muted small" style="margin:0">En cada casilla: <b>15R</b> = lo que tiene ahora la sucursal · el número que escribe = lo que se le manda · <b>= 25</b> = con cuánto va a quedar. Para marcar una sucursal como lista, ábrala en su pestaña.</p>
    <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id); return `<th class="r">${h(x.nombre)}<br><span class="muted small">${S.ultCierre[x.id] ? 'cierre ' + fFecha(S.ultCierre[x.id]) : 'sin datos todavía'}</span>${st === 'listo' || st === 'armado' ? `<br><b class="small" style="color:var(--olive)">✓ ${stT.toLowerCase()}</b>` : ''}</th>`; }).join('')}<th class="r">Total</th></tr></thead>
@@ -611,16 +627,17 @@ function vPedido() {
   } else {
     const su = S.dist.suc; const [st, stT] = estadoDist(F, su); const e = envioDe(su, F); const L = listoDe(F, su); const b = bloq(su);
     const rows = prods.map(p => { const v = S.pedidos[F]?.[su]?.[p.id]; const r = R(su, p.id);
-      return `<tr><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r"><input class="ped-in" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
+      return `<tr><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r" id="bd-${p.id}">${bodegaCelda(p.id, F, su)}</td><td class="r"><input class="ped-in ${!esCocina(p.id) && (v || 0) > libreBodega(p.id, F, su) ? 'over' : ''}" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
     const accion = e ? `<span class="muted small">Ya se armó (<span class="mono">${h(e.codigo)}</span>). Para cambiarlo hay que anular el envío en Envíos.</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>`
       : L && S.listaOk ? `<span class="muted small">✓ Lista para armar${L.listo_por ? ' · la marcó ' + h(L.listo_por) : ''}. Bodega ya la puede preparar.</span>${pasado ? '' : `<button class="btn" data-act="dEditar" data-v="${su}">Volver a editar</button>`}`
       : pasado ? '' : `<span class="muted small">Se guarda solo mientras escribe.</span>`;
     cuerpo = `<div class="suc-head"><div><h3 style="margin:0"><span class="dot" style="background:${colorSuc(su)}"></span>${h(sucNombre(su))}</h3><span class="muted small">Tiene ahora (R): ${inv(su)}</span></div><span class="pill ${pills[st]}">${stT}</span></div>
-   <div class="tbl-wrap ped-suc"><table><thead><tr><th>Producto</th><th class="r">Tiene ahora</th><th class="r">Enviar</th><th class="r">Va a quedar con</th></tr></thead>
-   <tbody>${rows || '<tr><td colspan="4" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody></table></div>
+   <div class="tbl-wrap ped-suc"><table><thead><tr><th>Producto</th><th class="r">Tiene ahora</th><th class="r" title="Lo que queda libre en bodega después de lo asignado a otras sucursales y días">En bodega</th><th class="r">Enviar</th><th class="r">Va a quedar con</th></tr></thead>
+   <tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody></table></div>
    <div class="row ped-pie"><span><b id="tc-${su}">${pedidoUnidades(F, su) || 0}</b> <span class="muted">unidades a enviar a ${h(sucNombre(su))} (todas las categorías)</span></span><div class="row" style="gap:10px;align-items:center">${accion}</div></div>`;
   }
   return pasos('distribucion', F) + `<section class="panel stack">${controles}${tabsSuc}${filtros}${cuerpo}
+   <div id="excesos">${pasado ? '' : avisoExcesos(F)}</div>
    <div class="row" style="justify-content:space-between;align-items:center;gap:10px"><button class="btn" data-act="irArmar" data-v="${F}">Ver Armar envíos →</button>${pasado ? '' : `<div class="row" style="gap:10px;align-items:center"><span class="muted small">Cuando termine todas las sucursales:</span>${botonListo(F)}</div>`}</div>
   </section>`;
 }
@@ -652,7 +669,9 @@ function cardsArmar(F) {
     ped.forEach(([pid, n]) => { if (qty[pid] === undefined) qty[pid] = String(n); });
     const hechos = ped.filter(([pid]) => chk[pid]).length; const abierta = S.arm.abierta === K;
     const total = sum(ped.map(([pid]) => +qty[pid] || 0));
-    if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${K}">Armar</button></div></div></div>`;
+    const noAlcanza = ped.filter(([pid, n]) => !esCocina(pid) && (S.stock[pid]?.sueltas ?? 0) < n).map(([pid]) => `${h(S.P[pid]?.nombre)} (hay ${Math.max(0, S.stock[pid]?.sueltas ?? 0)})`);
+    const avisoBod = noAlcanza.length ? `<div class="err small" style="margin-top:8px">No alcanza en bodega: ${noAlcanza.join(', ')}. Registre el ingreso o pida que corrijan la distribución.</div>` : '';
+    if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${K}">Armar</button></div></div>${avisoBod}</div>`;
     const filas = ped.map(([pid, n]) => { const p = S.P[pid]; const bod = S.stock[pid]?.sueltas ?? 0; const poco = p?.categoria_id !== 'coc' && bod < (+qty[pid] || 0);
       return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${K}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ' <span class="neg small">no alcanza</span>' : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${K}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
     return `<div class="desp-card arm-open"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div class="muted small">Marque cada producto cuando lo ponga en el envío. Si no hay suficiente, cambie la cantidad a lo que sí va.</div></div><div class="row"><button class="btn" data-act="armCerrar">Cerrar</button></div></div>
@@ -716,6 +735,9 @@ function refrescarTotalesPedido(s, pid) {
   const tt = $(`tt-${s}-${pid}`); if (tt) tt.textContent = v ? (tt.dataset.solo ? '' : '= ') + (R(s, pid) + v) : '';
   const tr = $(`tr-${pid}`); if (tr) tr.textContent = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)) || '';
   const tc = $(`tc-${s}`); if (tc) tc.textContent = pedidoUnidades(F, s) || ''; const bl = $('btnListo'); if (bl) bl.outerHTML = botonListo(F);
+  if (!esCocina(pid)) { const bd = $(`bd-${pid}`); if (bd) bd.innerHTML = bodegaCelda(+pid, F, s); const inp = document.querySelector(`[data-ped="${s}|${pid}"]`); if (inp) inp.classList.toggle('over', v > libreBodega(+pid, F, s));
+    if (tr) tr.classList.toggle('neg', libreBodega(+pid, F) < 0); }
+  const ex = $('excesos'); if (ex) ex.innerHTML = avisoExcesos(F);
 }
 
 function envioCard(e) {

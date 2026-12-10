@@ -344,3 +344,4 @@ tr.oc-en td{background:var(--olive-soft)}
 .mer-nota{margin:0;padding:10px 14px;border-left:3px solid var(--kraft);background:var(--surface);border-radius:0 10px 10px 0;font-size:14.5px;color:var(--text)}
 .mer-card-f{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
 @media (max-width:640px){.mer-cards{grid-template-columns:1fr}}
+.ped-in.over,.ped .pcell input.over{border-color:var(--terra);background:#FBEDE7;color:var(--terra)}
