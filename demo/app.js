@@ -102,6 +102,10 @@ const sucNombre = id => S.suc.find(s => s.id === id)?.nombre || id;
 const activos = () => S.prods.filter(p => p.activo);
 
 /* =================== arranque y sesión =================== */
+// QR con enlace (?envio=ENV-0123): al escanearlo con la cámara normal de la tablet abre la app directo en la recepción.
+let envioPendiente = (new URLSearchParams(location.search).get('envio') || '').trim().toUpperCase().match(/^ENV-\d+$/)?.[0] || null;
+if (envioPendiente) { const u = new URL(location.href); u.searchParams.delete('envio'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
+const urlEnvio = c => { const u = new URL(location.href); u.search = ''; u.hash = ''; u.searchParams.set('envio', c); return u.toString(); };
 async function boot() {
   window.addEventListener('online', () => { S.t.online = true; flushQueue(); renderNet(); });
   window.addEventListener('offline', () => { S.t.online = false; renderNet(); });
@@ -116,10 +120,11 @@ async function entrar(userId) {
     if (error) throw error; perfil = data; store.set('perfil', perfil);
   } catch (e) { perfil = store.get('perfil', null); if (!perfil) { S.mode = 'login'; S.login.err = 'No se pudo cargar el usuario: ' + errMsg(e); return render(); } }
   S.perfil = perfil;
-  if (perfil.rol === 'sucursal') { S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); return; }
+  if (perfil.rol === 'sucursal') { S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
   S.mode = 'office'; S.view = perfil.rol === 'duena' ? 'resumen' : (VIEW_INICIAL[perfil.enfoque] || 'ingreso');
   S.dist.tab = 'pedido';
   render(); await cargarOficina(); suscribir();
+  if (envioPendiente) { envioPendiente = null; toast('Ese QR es para recibir el envío en la tablet de la sucursal.'); }
 }
 async function salir() { pararCam(); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
 
@@ -618,7 +623,7 @@ async function mostrarQR(id) {
     <p class="muted small" style="margin:0">El repartidor lo muestra en su celular al llegar. En la tablet: <b>Recibir envío → Escanear QR</b>. Si la cámara no lee, que escriban el código.</p></div>` };
   renderModal();
   try { await cargarScript(QR_LIB); const box = $('qrimg'); if (!box) return; box.innerHTML = '';
-    box.appendChild(qrCanvas(e.codigo, 260)); }
+    box.appendChild(qrCanvas(urlEnvio(e.codigo), 260)); }
   catch { const box = $('qrimg'); if (box) box.innerHTML = '<span class="err">No se pudo generar el QR (sin internet). La sucursal puede escribir el código.</span>'; }
 }
 
