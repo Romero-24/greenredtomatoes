@@ -41,6 +41,7 @@ const TEAM = [
   { id: 'rebeca', email: 'rebeca@example.com', name: 'Rebeca', tag: 'Operaciones', desc: 'Despacha y entrega lo que va a cada sucursal.' },
   { id: 'chris', email: 'chris@example.com', name: 'Chris', tag: 'Operaciones', desc: 'Visita una sucursal cada día con el checklist.' },
 ];
+const CARGA = (t = 'Cargando…', chico = false) => `<div class="cargando${chico ? ' chico' : ''}" role="status" aria-live="polite"><div class="burbujas" aria-hidden="true"><i></i><i></i><i></i></div><span>${t}</span></div>`;
 const LOGO = `<img src="https://grtomatoes.com/assets/img/logo/logo-verde.png" alt="Green &amp; Red Tomatoes" onerror="this.outerHTML='<span class=wordmark>Green &amp; Red Tomatoes</span>'">`;
 const NI = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ICON = {
@@ -154,7 +155,7 @@ async function cargarOficina() {
   try {
     await cargarCatalogo();
     const desde = addDays(hoy(), -14);
-    const [provs, dias, items, envios, bodega, stock, bit, cierres, visitas, ingresos, perfiles] = await Promise.all([
+    const [provs, dias, items, envios, bodega, stock, bit, cierres, visitas, ingresos, perfiles, futuras] = await Promise.all([
       q(sb.from('proveedores').select('*').order('id')),
       q(sb.from('plan_dias').select('*')), q(sb.from('plan_items').select('*')),
       q(sb.from('envios').select('*, paquetes(codigo,producto_id,unidades,estado,indice,de_total,creado_en), envio_items(producto_id,cantidad,recibido)').gte('fecha', desde).order('id', { ascending: false }))
@@ -166,15 +167,16 @@ async function cargarOficina() {
       q(sb.from('visitas').select('*, visita_respuestas(*), visita_conteos(*)').gte('fecha', addDays(hoy(), -35)).order('fecha', { ascending: false })),
       q(sb.from('ingresos').select('*,proveedores(nombre),ingreso_items(unidades)').order('id', { ascending: false }).limit(10)),
       q(sb.from('perfiles').select('nombre,rol,enfoque,sucursal_id')),
+      sb.from('distribucion_lista').select('fecha').gte('fecha', hoy()).then(r => r.error ? [] : r.data, () => []),
     ]);
     S.provs = provs; if (!S.ing.prov) S.ing.prov = provs[0]?.id;
     S.plan = Object.fromEntries(S.suc.map(s => [s.id, { days: dias.filter(d => d.sucursal_id === s.id).map(d => d.dia).sort(), items: Object.fromEntries(items.filter(i => i.sucursal_id === s.id).map(i => [i.producto_id, i.paquetes])) }]));
     S.envios = envios; S.paqBodega = bodega; S.stock = Object.fromEntries(stock.map(r => [r.producto_id, r]));
     S.bitacora = bit; S.cierres = cierres; S.visitas = visitas; S.ingresos = ingresos; S.perfiles = perfiles;
     if (!S.pk.pid) S.pk.pid = activos()[0]?.id;
-    if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = hoy(); if (!S.envF) S.envF = hoy();
+    if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
-    const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha])];
+    const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
     const [pedsF, exis, compras] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(sb.rpc('existencias')),
@@ -212,8 +214,9 @@ function guardarPedidosLeidos(f, r) {
   S.pedCargados[f] = true;
 }
 const pedLeyendo = new Set();
+const esFecha = f => /^\d{4}-\d{2}-\d{2}$/.test(f || '');
 async function asegurarPedidos(f) {
-  if (S.pedCargados[f] || pedLeyendo.has(f)) return; pedLeyendo.add(f);
+  if (!esFecha(f) || S.pedCargados[f] || pedLeyendo.has(f)) return; pedLeyendo.add(f);
   try { const r = await leerPedidos(f); if (r) { guardarPedidosLeidos(f, r); render(); } } finally { pedLeyendo.delete(f); }
 }
 let recargaT = null;
@@ -489,34 +492,59 @@ function vPedido() {
 /* ---------- Armar envíos: checklist por sucursal según la distribución ---------- */
 const itemsEnvio = e => e.envio_items?.length ? e.envio_items.map(i => ({ pid: i.producto_id, n: i.cantidad, r: i.recibido }))
   : Object.values((e.paquetes || []).reduce((a, k) => { const o = a[k.producto_id] ||= { pid: k.producto_id, n: 0, r: null }; o.n += k.unidades; return a; }, {}));
-function vArmado() {
-  const F = S.arm.fecha; if (!S.pedCargados[F]) asegurarPedidos(F);
+const armKey = (f, s) => f + '~' + s;
+// Fechas con algo por armar o ya armado: hoy y los días que vienen
+function fechasArmar() {
+  const fs = new Set([hoy()]);
+  Object.keys(S.pedidos).forEach(f => { if (f >= hoy() && S.suc.some(s => pedidoUnidades(f, s.id) > 0 && (!S.listaOk || listoDe(f, s.id)))) fs.add(f); });
+  S.envios.forEach(e => { if (e.fecha >= hoy() && e.origen === 'pedido') fs.add(e.fecha); });
+  return [...fs].sort();
+}
+const porArmar = f => S.suc.filter(s => !envioDe(s.id, f) && pedidoUnidades(f, s.id) > 0 && (!S.listaOk || listoDe(f, s.id)));
+const nomFecha = f => (f === hoy() ? 'Hoy · ' : f === manana() ? 'Mañana · ' : '') + DAYN[diaSemana(f)] + ' ' + new Date(f + 'T12:00:00').getDate() + ' ' + MESES[new Date(f + 'T12:00:00').getMonth()];
+function cardsArmar(F) {
   const lista = S.suc.filter(s => envioDe(s.id, F) || (pedidoUnidades(F, s.id) > 0 && (!S.listaOk || listoDe(F, s.id))));
   const decidiendo = S.suc.filter(s => !lista.includes(s) && pedidoUnidades(F, s.id) > 0);
   const cards = lista.map(s => {
-    const e = envioDe(s.id, F);
+    const e = envioDe(s.id, F); const K = armKey(F, s.id);
     if (e) { const items = itemsEnvio(e);
       return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b> <span class="mono muted">${e.codigo}</span><div>${ST[e.estado] || ''} <span class="muted small">${e.armado_por ? 'armó ' + h(e.armado_por) + ' · ' + fCuando(e.armado_en) : ''}</span></div></div><div class="row"><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button></div></div>
         <div class="desp-items">${items.map(i => `<span class="chip">${h(S.P[i.pid]?.nombre)} <b>×${i.n}</b></span>`).join('')}</div></div>`; }
     const ped = Object.entries(S.pedidos[F]?.[s.id] || {}).filter(([, n]) => n > 0).map(([pid, n]) => [+pid, n])
       .sort((a, b) => (S.cats.findIndex(c => c.id === S.P[a[0]]?.categoria_id) - S.cats.findIndex(c => c.id === S.P[b[0]]?.categoria_id)) || a[0] - b[0]);
-    const qty = S.arm.qty[s.id] ||= {}; const chk = S.arm.chk[s.id] ||= {};
+    const qty = S.arm.qty[K] ||= {}; const chk = S.arm.chk[K] ||= {};
     ped.forEach(([pid, n]) => { if (qty[pid] === undefined) qty[pid] = String(n); });
-    const hechos = ped.filter(([pid]) => chk[pid]).length; const abierta = S.arm.abierta === s.id;
+    const hechos = ped.filter(([pid]) => chk[pid]).length; const abierta = S.arm.abierta === K;
     const total = sum(ped.map(([pid]) => +qty[pid] || 0));
-    if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${s.id}">Armar</button></div></div></div>`;
+    if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${K}">Armar</button></div></div></div>`;
     const filas = ped.map(([pid, n]) => { const p = S.P[pid]; const bod = S.stock[pid]?.sueltas ?? 0; const poco = p?.categoria_id !== 'coc' && bod < (+qty[pid] || 0);
-      return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${s.id}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ' <span class="neg small">no alcanza</span>' : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${s.id}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
+      return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${K}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ' <span class="neg small">no alcanza</span>' : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${K}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
     return `<div class="desp-card arm-open"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div class="muted small">Marque cada producto cuando lo ponga en el envío. Si no hay suficiente, cambie la cantidad a lo que sí va.</div></div><div class="row"><button class="btn" data-act="armCerrar">Cerrar</button></div></div>
       <div class="arm-list">${filas}</div>
-      <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px"><span class="muted"><b>${hechos} de ${ped.length}</b> marcados · <span id="armtot-${s.id}">${total} unidades</span></span><button class="btn primary" data-act="armListo" data-v="${s.id}" ${hechos === ped.length && ped.length ? '' : 'disabled'}>${hechos === ped.length ? 'Envío armado' : 'Marque todos los productos'}</button></div></div>`;
+      <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px"><span class="muted"><b>${hechos} de ${ped.length}</b> marcados · <span id="armtot-${K}">${total} unidades</span></span><button class="btn primary" data-act="armListo" data-v="${K}" ${hechos === ped.length && ped.length ? '' : 'disabled'}>${hechos === ped.length ? 'Envío armado' : 'Marque todos los productos'}</button></div></div>`;
   }).join('');
-  const sin = S.suc.filter(s => !lista.includes(s) && !decidiendo.includes(s)).map(s => s.nombre);
-  return head('Bodega central · Operación', 'Armar envíos', 'Bodega arma cada envío según la distribución del día. Al terminar, el envío queda listo en bodega; en "Envíos" se marca cuando sale y se muestra el código QR a la sucursal.') + pasos('armado', F) + `
-  <section class="panel stack"><div class="row" style="justify-content:space-between">${selFecha('arm.fecha', F)}<button class="btn" data-act="irDist" data-v="${F}">Ver la distribución</button></div>
-   ${cards || `<div class="note">${decidiendo.length ? 'Todavía no hay sucursales listas para armar este día.' : 'No hay distribución para este día.'} Se hace en <button class="linkbtn" data-act="irDist" data-v="${F}">Distribución</button>.</div>`}
-   ${decidiendo.length ? `<div class="note small">Todavía se está decidiendo: <b>${decidiendo.map(x => h(x.nombre)).join(', ')}</b>. Aparecen aquí cuando en Distribución tocan <b>Listo, mandar a armar</b>.</div>` : ''}
-   ${cards && sin.length ? `<span class="muted small">Sin envío este día: ${sin.map(h).join(', ')}</span>` : ''}</section>`;
+  return { cards, lista, decidiendo };
+}
+function vArmado() {
+  const pend = S.arm.fecha === 'pend'; const F = pend ? hoy() : S.arm.fecha; if (!pend && !S.pedCargados[F]) asegurarPedidos(F);
+  const selector = `<div class="row fecha-sel"><div class="seg2"><button data-act="setFecha" data-k="arm.fecha" data-v="pend" aria-pressed="${pend}">Todo lo pendiente</button>${[[hoy(), 'Hoy'], [manana(), 'Mañana']].map(([f, l]) => `<button data-act="setFecha" data-k="arm.fecha" data-v="${f}" aria-pressed="${!pend && F === f}">${l}</button>`).join('')}</div><input type="date" class="fecha-in" data-fecha="arm.fecha" value="${pend ? '' : F}" aria-label="Ver otra fecha"></div>`;
+  let cuerpo;
+  if (pend) {
+    const secs = fechasArmar().map(f => { const { cards, decidiendo } = cardsArmar(f); const n = porArmar(f).length;
+      if (!cards && !decidiendo.length && f !== hoy()) return '';
+      return `<div class="arm-dia"><div class="arm-dia-h"><h3>${nomFecha(f)}</h3><span class="muted small">${n ? n + (n === 1 ? ' por armar' : ' por armar') : cards ? 'Todo armado' : ''}</span><button class="linkbtn" data-act="irDist" data-v="${f}">Ver la distribución</button></div>
+        ${cards || `<div class="note">${decidiendo.length ? 'Todavía no hay sucursales listas para armar este día.' : 'No hay distribución para hoy.'}</div>`}
+        ${decidiendo.length ? `<div class="note small">Todavía se está decidiendo: <b>${decidiendo.map(x => h(x.nombre)).join(', ')}</b>.</div>` : ''}</div>`; }).join('');
+    cuerpo = secs + `<p class="muted small" style="margin:0">Aquí aparece todo lo que ya se mandó a armar desde Distribución, de hoy y de los próximos días, ordenado por fecha de entrega. Se puede armar con anticipación.</p>`;
+  } else {
+    const { cards, lista, decidiendo } = cardsArmar(F); const sin = S.suc.filter(s => !lista.includes(s) && !decidiendo.includes(s)).map(s => s.nombre);
+    cuerpo = `<div class="row" style="justify-content:space-between"><b class="fecha-txt">${nomFecha(F)}</b><button class="btn" data-act="irDist" data-v="${F}">Ver la distribución</button></div>
+     ${cards || `<div class="note">${decidiendo.length ? 'Todavía no hay sucursales listas para armar este día.' : 'No hay distribución para este día.'} Se hace en <button class="linkbtn" data-act="irDist" data-v="${F}">Distribución</button>.</div>`}
+     ${decidiendo.length ? `<div class="note small">Todavía se está decidiendo: <b>${decidiendo.map(x => h(x.nombre)).join(', ')}</b>. Aparecen aquí cuando en Distribución tocan <b>Listo, mandar a armar</b>.</div>` : ''}
+     ${cards && sin.length ? `<span class="muted small">Sin envío este día: ${sin.map(h).join(', ')}</span>` : ''}`;
+  }
+  return head('Bodega central · Operación', 'Armar envíos', 'Bodega arma cada envío según la distribución. Se puede armar con anticipación lo de mañana o de otros días. Al terminar, el envío queda listo en bodega; en "Envíos" se marca cuando sale y se muestra el código QR a la sucursal.') + (pend ? '' : pasos('armado', F)) + `
+  <section class="panel stack">${selector}${cuerpo}</section>`;
 }
 function vPlan() {
   const own = isOwner(); const hoyIdx = diaSemana(hoy());
@@ -863,7 +891,7 @@ function vAsistencia() {
   return head(fechaLarga(), 'Asistencia', 'Entradas y salidas que el personal marca en la tablet de cada sucursal con su código y una foto.') + `
   <div class="row" style="justify-content:space-between"><div class="seg2">${Object.entries(per).map(([k, l]) => `<button data-act="asPer" data-v="${k}" aria-pressed="${S.asis.periodo === k}">${l}</button>`).join('')}</div>
    <div class="chips"><button class="chip" data-act="asSuc" data-v="todas" aria-pressed="${S.asis.suc === 'todas'}">Todas</button>${S.suc.map(s => `<button class="chip" data-act="asSuc" data-v="${s.id}" aria-pressed="${S.asis.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div></div>
-  ${S.asis.cargando ? '<div class="note">Cargando…</div>' : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : `
+  ${S.asis.cargando ? CARGA('Cargando…', true) : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : `
   <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
    <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucNombre(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
   ${(() => { const ant = rows.filter(r => r.anticipada); return ant.length ? `<section class="panel"><div class="panel-h"><h2 style="color:var(--terra)">Salidas antes de las 5:00 pm</h2><span class="muted">${ant.length}</span></div>
@@ -990,7 +1018,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 function office() {
   const views = { resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
-  const counts = { armado: S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 && !envioHoy(s.id)).length, envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
+  const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1 };
   const label = groups.flatMap(g => g[1]).find(x => x[0] === S.view)?.[1] || ''; const grp = groups.find(g => g[1].some(x => x[0] === S.view))?.[0] || '';
   const vacio = !S.suc.length;
@@ -1000,7 +1028,7 @@ function office() {
    <div class="me-box"><span class="avatar">${h(initials(S.perfil.nombre) || 'U')}</span><span class="who2"><b>${h(S.perfil.nombre)}</b><span>${S.perfil.rol === 'duena' ? 'Dueña · ve todo' : 'Operaciones · ' + h(S.perfil.enfoque || '')}</span></span><button class="icon-btn" data-act="logout" title="Cambiar usuario" aria-label="Cambiar usuario">${ICON.salir}</button></div>
   </aside>
   <div class="content"><header class="bar"><span class="crumb">${grp} / <b>${label}</b></span><span class="right"><span>${fechaLarga()}</span>${DEMO ? '<span class="proto">Demo</span>' : ''}</span></header>
-  <main class="main">${vacio ? '<div class="note">Cargando datos…</div>' : views[S.view]()}</main></div></div>`;
+  <main class="main">${vacio ? CARGA('Cargando datos…') : views[S.view]()}</main></div></div>`;
 }
 
 /* =================== entrada =================== */
@@ -1422,7 +1450,7 @@ function render() {
   if (S.met.charts.length && (S.mode !== 'office' || S.view !== 'metricas')) { S.met.charts.forEach(c => c.destroy()); S.met.charts = []; }
   if (S.mode !== 'tablet' || S.t.view !== 'asis' || S.t.as?.paso !== 'foto' || S.t.as?.foto) pararSelfie();
   const app = $('app');
-  if (S.mode === 'boot') app.innerHTML = '<div class="boot">Cargando…</div>';
+  if (S.mode === 'boot') app.innerHTML = CARGA();
   else if (S.mode === 'login') { app.innerHTML = vLogin(); if (!S.login.busy) ($('luser').value ? $('lpass') : $('luser')).focus(); }
   else if (S.mode === 'office') app.innerHTML = office();
   else app.innerHTML = tablet();
@@ -1520,17 +1548,17 @@ document.addEventListener('click', async ev => {
         const cod = await rpc('despachar', { p_sucursal: S.env.suc, p_codigos: S.env.codes, p_origen: 'extra' }); S.env.codes = []; toast(`${cod} en camino. Ya aparece en la tablet de la sucursal.`); await cargarOficina(); }); return;
       case 'dtab': S.dist.tab = v; break;
       case 'setFecha': setKey(b.dataset.k, v); if (b.dataset.k !== 'envF') asegurarPedidos(v); break;
-      case 'irArmar': S.arm.fecha = v; S.view = 'armado'; asegurarPedidos(v); window.scrollTo(0, 0); break;
+      case 'irArmar': S.arm.fecha = v >= hoy() ? 'pend' : v; S.view = 'armado'; asegurarPedidos(v); window.scrollTo(0, 0); break;
       case 'irDist': S.dist.fecha = v; S.dist.tab = 'pedido'; S.view = 'distribucion'; asegurarPedidos(v); window.scrollTo(0, 0); break;
       case 'irEnvios': S.envF = v; S.view = 'envios'; window.scrollTo(0, 0); break;
       case 'armAbrir': S.arm.abierta = v; break;
       case 'armCerrar': S.arm.abierta = null; break;
-      case 'armListo': { const su = v; const F = S.arm.fecha;
-        const items = Object.keys(S.pedidos[F]?.[su] || {}).map(pid => ({ producto_id: +pid, cantidad: +(S.arm.qty[su]?.[pid] ?? 0) || 0 })).filter(i => i.cantidad > 0);
-        const cambios = Object.entries(S.pedidos[F]?.[su] || {}).filter(([pid, n]) => (+(S.arm.qty[su]?.[pid] ?? n) || 0) !== n).length;
+      case 'armListo': { const K = v; const [F, su] = K.split('~');
+        const items = Object.keys(S.pedidos[F]?.[su] || {}).map(pid => ({ producto_id: +pid, cantidad: +(S.arm.qty[K]?.[pid] ?? 0) || 0 })).filter(i => i.cantidad > 0);
+        const cambios = Object.entries(S.pedidos[F]?.[su] || {}).filter(([pid, n]) => (+(S.arm.qty[K]?.[pid] ?? n) || 0) !== n).length;
         confirmar('Envío de ' + sucNombre(su) + ' armado', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades para el ${fFecha(F)}. Queda a nombre de ${h(S.perfil.nombre)}.${cambios ? `<br><br><span class="neg">${cambios} producto(s) van con una cantidad distinta a la distribución.</span>` : ''} La comida de cocina queda registrada como producción.`, 'Envío armado', async () => {
           const cod = await rpc('armar_envio', { p_sucursal: su, p_fecha: F, p_items: items });
-          delete S.arm.qty[su]; delete S.arm.chk[su]; S.arm.abierta = null; toast(`${h(cod)} armado. Cuando salga, márquelo en Envíos.`); await cargarOficina(); });
+          delete S.arm.qty[K]; delete S.arm.chk[K]; S.arm.abierta = null; toast(`${h(cod)} armado. Cuando salga, márquelo en Envíos.`); await cargarOficina(); });
         return; }
       case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
       case 'dsuc': S.dist.suc = v; S.dist.vista = 'suc'; break;
