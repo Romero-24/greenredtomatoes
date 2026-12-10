@@ -994,7 +994,7 @@ function vLogin() {
   return `<div class="auth"><form class="auth-card" id="loginform" novalidate>
    <div class="auth-logo">${LOGO}</div>
    <div class="auth-head"><h1>Iniciar sesión</h1><p>Operación de sucursales y bodega</p></div>
-   <div class="field"><label for="luser">Usuario</label><input id="luser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${h(L.user || '')}" placeholder="Ej. rebeca o tablet.merliot" ${L.busy ? 'disabled' : ''}></div>
+   <div class="field"><label for="luser">Usuario</label><input id="luser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${h(L.user || '')}" placeholder="${DEMO ? 'Ej. rebeca o tablet.merliot' : 'Su usuario'}" ${L.busy ? 'disabled' : ''}></div>
    <div class="field"><label for="lpass">Contraseña</label><div class="pass-wrap"><input id="lpass" name="password" type="password" autocomplete="current-password" ${L.busy ? 'disabled' : ''}><button type="button" class="pass-eye" data-act="lshow" aria-label="Mostrar u ocultar contraseña">Ver</button></div></div>
    ${L.err ? `<div class="err" role="alert">${h(L.err)}</div>` : ''}
    <button type="submit" class="btn primary auth-btn" ${L.busy ? 'disabled' : ''}>${L.busy ? 'Entrando…' : 'Entrar'}</button>
