@@ -123,8 +123,8 @@ async function entrar(userId) {
 }
 async function salir() { pararCam(); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
 
-// Usuario: correo completo, o solo el nombre de usuario de la demo (ej. "rebeca", "tablet.merliot")
-const aCorreo = u => { u = u.trim().toLowerCase(); return u.includes('@') ? u : u + '@example.com'; };
+// Usuario: solo el nombre (ej. "rebeca", "tablet.merliot"); se completa con el dominio de config.js. Los correos no tienen que existir.
+const aCorreo = u => { u = u.trim().toLowerCase(); return u.includes('@') ? u : u + '@' + (CFG.DOMINIO || 'example.com'); };
 async function login() {
   const user = ($('luser')?.value || '').trim(), pass = $('lpass')?.value || '';
   S.login.user = user;
