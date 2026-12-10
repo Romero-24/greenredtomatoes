@@ -58,6 +58,7 @@ const ICON = {
   salir: NI('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>'),
   scan: NI('<path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>'),
   cierre: NI('<path d="M9 11h6M9 15h4"/><rect x="5" y="3" width="14" height="18" rx="2"/>'),
+  cierres: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m9 12 2 2 4-4"/><path d="M9 17h6"/>'),
   box: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
   metricas: NI('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
   compras: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
@@ -67,9 +68,9 @@ const ICON = {
 };
 const NAV = {
   duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega']]],
-  ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]],
+  ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['supervision', 'Supervisión']]],
   ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['equipo', 'Equipo']]]],
-  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['supervision', 'Supervisión']]]],
+  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['supervision', 'Supervisión']]]],
 };
 const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'armado', supervision: 'supervision' };
 const ST = {
@@ -88,6 +89,7 @@ const S = {
   suc: [], cats: [], prods: [], P: {}, provs: [], checklist: [], costos: {}, costLog: {}, plan: {},
   envios: [], paqBodega: [], stock: {}, bitacora: [], cierres: [], visitas: [], ingresos: [], perfiles: [], personal: [],
   netoPrev: null,
+  cd: { fecha: null, datos: null, cargando: false, err: '' },
   sem: { lunes: null, suc: 'merliot', modo: 'resumen', rows: null, cargando: false },
   asis: { periodo: 'hoy', suc: 'todas', rows: null, urls: {}, cargando: false, err: '' },
   ing: { prov: null, qty: {}, cat: 'beb' }, pk: { pid: null, n: 1, last: [] }, env: { suc: 'soho', codes: [], scan: '' },
@@ -277,6 +279,53 @@ const diasDesde = iso => Math.round((new Date(hoy() + 'T12:00:00') - new Date(is
 const visitOk = v => v.visita_respuestas.filter(r => r.ok).length;
 
 /* =================== vistas de oficina =================== */
+/* ---------- Cierres diarios: qué sucursales cerraron un día y cómo les fue ---------- */
+async function cargarCierresDia() {
+  const F = S.cd.fecha; S.cd.cargando = true; S.cd.err = '';
+  try {
+    const [cs, met] = await Promise.all([
+      q(sb.from('cierres').select('*').eq('fecha', F)),
+      isOwner() ? sb.rpc('metricas_diarias', { p_desde: F, p_hasta: F }).then(r => r.error ? null : r.data, () => null) : Promise.resolve(null),
+    ]);
+    if (S.cd.fecha !== F) return;
+    S.cd.datos = { F, cs, met: met ? Object.fromEntries(met.map(m => [m.sucursal_id, m])) : null };
+  } catch (e) { S.cd.err = errMsg(e); S.cd.datos = { F, cs: [], met: null }; }
+  finally { S.cd.cargando = false; if (S.view === 'cierres') render(); }
+}
+function vCierres() {
+  if (!S.cd.fecha) S.cd.fecha = hoy();
+  const F = S.cd.fecha; const D = S.cd.datos?.F === F ? S.cd.datos : null;
+  if (!D && !S.cd.cargando) setTimeout(cargarCierresDia, 0);
+  const ayer = addDays(hoy(), -1);
+  const selector = `<div class="row fecha-sel"><div class="seg2">${[[hoy(), 'Hoy'], [ayer, 'Ayer']].map(([f, l]) => `<button data-act="setFecha" data-k="cd.fecha" data-v="${f}" aria-pressed="${F === f}">${l}</button>`).join('')}</div><input type="date" class="fecha-in" data-fecha="cd.fecha" value="${F}" max="${hoy()}" aria-label="Elegir otra fecha"><b class="fecha-txt">${DAYN[diaSemana(F)]} ${new Date(F + 'T12:00:00').getDate()} ${MESES[new Date(F + 'T12:00:00').getMonth()]}</b></div>`;
+  const intro = head('Operación', 'Cierres diarios', 'El cierre que hace cada sucursal al final del día: quién firmó, el total de la cinta y si el conteo cuadró con lo que debía haber. Toque "Ver cierre" para el detalle por producto y las fotos de la cinta.');
+  if (!D) return intro + `<section class="panel stack">${selector}${CARGA('Cargando cierres…', true)}</section>`;
+  const own = isOwner() && D.met; const cerr = D.cs.length;
+  const tCinta = sum(D.cs.map(c => +c.cinta_total || 0));
+  const tFalt = own ? sum(Object.values(D.met).map(m => +m.faltante_v || 0)) : null;
+  const tSobr = own ? sum(Object.values(D.met).map(m => +m.sobrante_v || 0)) : null;
+  const pend = S.suc.filter(s => !D.cs.some(c => c.sucursal_id === s.id));
+  const filas = S.suc.map(s => {
+    const c = D.cs.find(x => x.sucursal_id === s.id); const m = D.met?.[s.id];
+    if (!c) return `<tr><td><b>${h(s.nombre)}</b></td><td><span class="pill neutral">${F === hoy() ? 'Todavía no cierra' : 'No cerró'}</span></td><td class="r muted">—</td>${own ? '<td class="r muted">—</td><td class="r muted">—</td><td class="r muted">—</td>' : ''}<td></td></tr>`;
+    const L = c.cinta_lectura; const difCinta = L?.total != null && Math.abs(+L.total - +c.cinta_total) > 0.009;
+    const fotos = (L?.fotos?.length || (c.foto_cinta ? 1 : 0));
+    const estado = `<span class="pill ok">Cerró · ${h(c.firmado_por)} · ${fHora(c.cerrado_en)}</span>${c.corregido ? ' <span class="pill warn">Corregido</span>' : ''}${fotos ? ' <span class="muted small" title="Con foto de la cinta">📷</span>' : ' <span class="muted small">sin foto</span>'}`;
+    const cinta = `<b>${money(+c.cinta_total || 0)}</b>${difCinta ? `<br><span class="neg small">la cinta dice ${money(+L.total)}</span>` : ''}`;
+    const met = own ? (m ? `<td class="r">${m.vendidos}</td><td class="r ${m.faltante_u < 0 ? 'neg' : ''}">${m.faltante_u ? m.faltante_u + ' u · ' + money(+m.faltante_v) : '<span class="pos">Cuadró</span>'}</td><td class="r ${m.sobrante_u > 0 ? 'pos' : ''}">${m.sobrante_u ? '+' + m.sobrante_u + ' u · ' + moneyS(+m.sobrante_v) : '—'}</td>` : '<td class="r muted">—</td><td class="r muted small">primer cierre</td><td class="r muted">—</td>') : '';
+    return `<tr><td><b>${h(s.nombre)}</b></td><td>${estado}</td><td class="r">${cinta}</td>${met}<td class="r"><button class="btn" data-act="verCierre" data-v="${c.id}">Ver cierre</button></td></tr>`;
+  }).join('');
+  return intro + `<section class="panel stack">${selector}
+   ${S.cd.err ? `<div class="err">No se pudieron cargar los cierres: ${h(S.cd.err)}</div>` : ''}
+   <div class="kpis">
+    <div class="kpi ${pend.length && F < hoy() ? 'bad' : ''}"><span class="muted">Cerraron</span><b class="num">${cerr} / ${S.suc.length}</b><span class="muted">${pend.length ? (F === hoy() ? 'Faltan: ' : 'No cerraron: ') + pend.map(x => h(x.nombre)).join(', ') : 'Todas cerraron'}</span></div>
+    <div class="kpi"><span class="muted">Total de cintas</span><b class="num">${money(tCinta)}</b><span class="muted">suma de lo registrado</span></div>
+    ${own ? `<div class="kpi ${tFalt < 0 ? 'bad' : ''}"><span class="muted">Faltante del día</span><b class="num">${money(tFalt)}</b><span class="muted">sobrante ${moneyS(tSobr)} · neto ${moneyS(tFalt + tSobr)}</span></div>` : ''}
+   </div>
+   <div class="tbl-wrap"><table><thead><tr><th>Sucursal</th><th>Cierre</th><th class="r">Cinta</th>${own ? '<th class="r">Vendió</th><th class="r">Faltante</th><th class="r">Sobrante</th>' : ''}<th></th></tr></thead><tbody>${filas}</tbody></table></div>
+   <p class="muted small" style="margin:0">Faltante = lo que debía haber (lo que tenía + lo que le llegó − lo que vendió) y no estaba al contar. El primer cierre de cada sucursal no tiene contra qué comparar.</p>
+  </section>`;
+}
 function vResumen() {
   const hoyS = S.suc.filter(s => pedidoUnidades(hoy(), s.id) > 0 || envioHoy(s.id));
   const entregados = hoyS.filter(s => { const e = envioHoy(s.id); return e && !['armado', 'en_camino'].includes(e.estado); }).length;
@@ -1016,7 +1065,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1 };
@@ -1473,7 +1522,7 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': S.view = v; S.modal = null; S.volver = null; window.scrollTo(0, 0); if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'view': S.view = v; S.modal = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'closeIng': {
@@ -1547,7 +1596,7 @@ document.addEventListener('click', async ev => {
       case 'despachar': confirmar('Despachar envío extra', `${S.env.codes.length} paquetes a <b>${h(sucNombre(S.env.suc))}</b>. Sale de bodega a nombre de ${h(S.perfil.nombre)}.`, 'Despachar', async () => {
         const cod = await rpc('despachar', { p_sucursal: S.env.suc, p_codigos: S.env.codes, p_origen: 'extra' }); S.env.codes = []; toast(`${cod} en camino. Ya aparece en la tablet de la sucursal.`); await cargarOficina(); }); return;
       case 'dtab': S.dist.tab = v; break;
-      case 'setFecha': setKey(b.dataset.k, v); if (b.dataset.k !== 'envF') asegurarPedidos(v); break;
+      case 'setFecha': setKey(b.dataset.k, v); if (b.dataset.k === 'cd.fecha') { S.cd.datos = null; break; } if (b.dataset.k !== 'envF') asegurarPedidos(v); break;
       case 'irArmar': S.arm.fecha = v >= hoy() ? 'pend' : v; S.view = 'armado'; asegurarPedidos(v); window.scrollTo(0, 0); break;
       case 'irDist': S.dist.fecha = v; S.dist.tab = 'pedido'; S.view = 'distribucion'; asegurarPedidos(v); window.scrollTo(0, 0); break;
       case 'irEnvios': S.envF = v; S.view = 'envios'; window.scrollTo(0, 0); break;
@@ -1785,7 +1834,7 @@ document.addEventListener('change', async ev => {
     if (S.provs.some(x => x.id !== id && norm(x.nombre) === norm(nombre))) { toast('Ya hay un proveedor con ese nombre.'); ev.target.value = p.nombre; return; }
     try { await q(sb.from('proveedores').update({ nombre }).eq('id', id)); p.nombre = nombre; toast('Nombre actualizado'); } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); ev.target.value = p.nombre; } return; }
   if (ev.target.dataset.armchk) { const [su, pid] = ev.target.dataset.armchk.split('|'); (S.arm.chk[su] ||= {})[pid] = ev.target.checked; render(); return; }
-  if (ev.target.dataset.fecha) { const k = ev.target.dataset.fecha, f = ev.target.value; if (!f) return; setKey(k, f); render(); if (k !== 'envF') asegurarPedidos(f); return; }
+  if (ev.target.dataset.fecha) { const k = ev.target.dataset.fecha, f = ev.target.value; if (!f) return; setKey(k, f); if (k === 'cd.fecha') S.cd.datos = null; render(); if (k !== 'envF') asegurarPedidos(f); return; }
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); try { await guardarPedido(su, pid, +(ev.target.value || 0)); } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); } return; }
   if (ev.target.dataset.receta) { const pid = +ev.target.dataset.receta; const t = ev.target.value.trim(); const F = S.dist.fecha; (S.recetas[F] ||= {})[pid] = t;
     try { if (t) await q(sb.from('recetas_dia').upsert({ fecha: F, producto_id: pid, receta: t })); else await q(sb.from('recetas_dia').delete().eq('fecha', F).eq('producto_id', pid)); } catch (e) { toast('No se pudo guardar la receta: ' + h(errMsg(e))); } return; }
