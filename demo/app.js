@@ -99,7 +99,7 @@ const S = {
   compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, provDe: {}, cat: 'beb', buscar: '' }, ocAbierta: null,
   arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
   met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
-  mer: { tab: 'pend', dias: 30, suc: '', pend: null, hist: null, cargando: false, err: '' }, merPend: 0, inv: { suc: null, buscar: '', vals: {}, motivo: '', todos: false },
+  mer: { tab: 'pend', dias: 30, suc: '', pend: null, hist: null, cargando: false, err: '' }, merPend: 0, ext: { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }, inv: { suc: null, buscar: '', vals: {}, motivo: '', todos: false },
   planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc', suc: null, vista: 'suc' }, pedidos: {}, recetas: {}, listos: {}, listaOk: false, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
   login: { user: '', err: '', busy: false },
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
@@ -753,6 +753,29 @@ function envioCard(e) {
   return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(sucNombre(e.sucursal_id))}</b> <span class="mono muted">${e.codigo}</span>${e.origen === 'extra' ? ' <span class="pill neutral">extra</span>' : ''}<div>${st}</div></div><div class="row">${act}</div></div>
     <div class="desp-items">${chips || `<span class="muted small">${e.paquetes?.length || 0} paquetes del sistema anterior</span>`}</div><span class="muted small">${items.length} productos · ${total} unidades</span></div>`;
 }
+// Envío extra (emergencia): se arma aquí aunque la sucursal ya tenga su envío del día
+const extExceso = () => Object.entries(S.ext.qty).filter(([pid, n]) => +n > 0 && !esCocina(+pid) && +n > (S.stock[pid]?.sueltas ?? 0)).map(([pid]) => +pid);
+function extBoton() { const X = S.ext; const n = Object.values(X.qty).filter(v => +v > 0).length; const ex = extExceso().length;
+  const ok = n && X.suc && (X.motivo || '').trim().length >= 3 && !ex;
+  return `<button class="btn primary" id="extbtn" data-act="extArmar" ${ok ? '' : 'disabled'}>${!n ? 'Agregue productos' : ex ? 'No alcanza en bodega' : !X.suc ? 'Elija la sucursal' : (X.motivo || '').trim().length < 3 ? 'Escriba el motivo' : 'Armar envío extra (' + n + (n === 1 ? ' producto)' : ' productos)')}</button>`; }
+const extFila = p => { const v = S.ext.qty[p.id] ?? ''; const bod = S.stock[p.id]?.sueltas ?? 0; const coc = esCocina(p.id);
+  return `<tr><td>${h(p.nombre)}</td><td class="r">${coc ? '<span class="muted small">cocina</span>' : `<span class="${bod <= 0 ? 'neg' : ''}">${Math.max(0, bod)}</span>`}</td><td class="r"><input class="ped-in ${!coc && +v > bod ? 'over' : ''}" data-ext="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="0" aria-label="Mandar ${h(p.nombre)}"></td></tr>`; };
+function panelExtra(F) {
+  const X = S.ext; const pasado = F < hoy();
+  if (!X.abierto) return `<section class="panel"><div class="row" style="justify-content:space-between;align-items:center;gap:10px"><div><h2 style="margin:0">Envío extra</h2><span class="muted small">Para una emergencia: se puede mandar aunque la sucursal ya tenga su envío del día.</span></div>${pasado ? '' : `<button class="btn primary" data-act="extAbrir">+ Nuevo envío extra</button>`}</div></section>`;
+  const elegidos = activos().filter(p => +X.qty[p.id] > 0 || X.qty[p.id] === '');
+  const res = X.buscar ? activos().filter(p => norm(p.nombre).includes(norm(X.buscar)) && !elegidos.includes(p)).slice(0, 12) : [];
+  return `<section class="panel stack"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Nuevo envío extra · ${fFecha(F)}</h2><button class="btn" data-act="extCerrar">Cancelar</button></div>
+   <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+    <div class="field"><label for="extsuc">Sucursal</label><select id="extsuc" data-key="ext.suc"><option value="">Elija…</option>${S.suc.map(x => `<option value="${x.id}"${x.id === X.suc ? ' selected' : ''}>${h(x.nombre)}</option>`).join('')}</select></div>
+    <div class="field" style="flex:1;min-width:220px"><label for="extmotivo">Motivo</label><input id="extmotivo" data-key="ext.motivo" value="${h(X.motivo)}" placeholder="Ej.: se les acabó el agua al mediodía"></div></div>
+   <div class="field"><label for="extbuscar">Agregar producto</label><input id="extbuscar" data-buscar="ext" value="${h(X.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="max-width:360px"></div>
+   ${res.length ? `<div class="chips">${res.map(p => `<button class="chip" data-act="extAdd" data-v="${p.id}">+ ${h(p.nombre)}</button>`).join('')}</div>` : X.buscar ? '<span class="muted small">No hay productos con ese nombre.</span>' : ''}
+   ${elegidos.length ? `<div class="tbl-wrap ped-suc"><table><thead><tr><th>Producto</th><th class="r">En bodega</th><th class="r">Mandar</th></tr></thead><tbody>${elegidos.map(extFila).join('')}</tbody></table></div>` : '<div class="note">Busque y agregue los productos que va a mandar.</div>'}
+   <div id="extaviso">${extAviso()}</div>
+   <div class="row" style="justify-content:flex-end">${extBoton()}</div></section>`;
+}
+const extAviso = () => { const ex = extExceso(); return ex.length ? `<div class="err small">No alcanza en bodega: ${ex.map(pid => `${h(S.P[pid]?.nombre)} (hay ${Math.max(0, S.stock[pid]?.sueltas ?? 0)})`).join(', ')}. Registre primero el ingreso a bodega.</div>` : ''; };
 function vEnvios() {
   const F = S.envF || hoy();
   const delDia = S.envios.filter(e => e.fecha === F);
@@ -762,6 +785,7 @@ function vEnvios() {
   <section class="panel stack"><div class="row" style="justify-content:space-between">${selFecha('envF', F)}<span class="muted small">${delDia.length} envío(s)</span></div>
    ${delDia.map(envioCard).join('') || '<div class="note">No hay envíos para este día.</div>'}
    ${sinArmar.length ? `<div class="flash warn small">Falta armar: ${sinArmar.map(h).join(', ')}. <button class="linkbtn" data-act="irArmar" data-v="${F}">Ir a armar</button></div>` : ''}</section>
+  ${panelExtra(F)}
   ${pendientes.length ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Otros días sin recibir</h2><span class="muted small">Programados o todavía no recibidos por la sucursal</span></div>
    ${pendientes.map(e => `<div class="row small" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0"><span><b>${fFecha(e.fecha)}</b> · ${h(sucNombre(e.sucursal_id))} <span class="mono muted">${e.codigo}</span></span><span>${ST[e.estado]} <button class="linkbtn" data-act="irEnvios" data-v="${e.fecha}">Ver</button></span></div>`).join('')}</section>` : ''}
   <section class="panel"><div class="panel-h"><h2>Historial · últimas dos semanas</h2></div><div class="tbl-wrap"><table><thead><tr><th>Envío</th><th>Para el</th><th>Sucursal</th><th>Salió</th><th class="r">Productos</th><th>Estado</th><th>Recibió</th></tr></thead><tbody>
@@ -1753,6 +1777,15 @@ document.addEventListener('click', async ev => {
           const cod = await rpc('armar_envio', { p_sucursal: su, p_fecha: F, p_items: items });
           delete S.arm.qty[K]; delete S.arm.chk[K]; S.arm.abierta = null; toast(`${h(cod)} armado. Cuando salga, márquelo en Envíos.`); await cargarOficina(); });
         return; }
+      case 'extAbrir': S.ext = { abierto: true, suc: '', buscar: '', qty: {}, motivo: '' }; break;
+      case 'extCerrar': S.ext.abierto = false; break;
+      case 'extAdd': S.ext.qty[v] = ''; S.ext.buscar = ''; render(); { const el = document.querySelector(`[data-ext="${v}"]`); el?.focus(); } return;
+      case 'extArmar': { const X = S.ext; const F = S.envF || hoy(); const items = Object.entries(X.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, cantidad: +n }));
+        if (!items.length || !X.suc) return;
+        confirmar('Armar envío extra', `Para <b>${h(sucNombre(X.suc))}</b> · ${fFecha(F)}:<ul style="margin:8px 0 0;padding-left:18px">${items.map(i => `<li>${h(S.P[i.producto_id]?.nombre)} <b>×${i.cantidad}</b></li>`).join('')}</ul><p class="muted small" style="margin:8px 0 0">Motivo: ${h(X.motivo.trim())}. Queda armado en bodega; después márquelo como salido y muestre el QR a la sucursal.</p>`, 'Armar envío extra', async () => {
+          const cod = await rpc('armar_envio_extra', { p_sucursal: X.suc, p_fecha: F, p_items: items, p_motivo: X.motivo.trim() });
+          S.ext = { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }; toast(`${h(cod)} armado. Cuando salga, márquelo aquí y muestre el QR.`); await cargarOficina(); });
+        return; }
       case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
       case 'dsuc': S.dist.suc = v; S.dist.vista = 'suc'; break;
       case 'dvista': S.dist.vista = v; break;
@@ -1972,6 +2005,7 @@ document.addEventListener('click', async ev => {
 });
 function despues(k) {
   if (k === 'mer.suc') { render(); return; }
+  if (k === 'ext.suc' || k === 'ext.motivo') { const b = $('extbtn'); if (b) b.outerHTML = extBoton(); return; }
   if (k.startsWith('t.cd.quedan')) { const prods = S.t.prods; const done = prods.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length;
     const pr = $('cdprog'); if (pr) pr.textContent = `${done} de ${prods.length}`; const bar = $('cdbar'); if (bar) bar.style.width = done / prods.length * 100 + '%';
     document.querySelector(`[data-row="${k.split('.')[3]}"]`)?.classList.toggle('done', getKey(k) !== '');
@@ -1987,7 +2021,7 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.buscar) {
     const t = ev.target.dataset.buscar, v = ev.target.value, id = ev.target.id, pos = ev.target.selectionStart;
     if (t === 'cdet') { const box = $('det-tabla'); if (box && S.modal?.det) box.innerHTML = detalleFilas(S.modal.det.filter(r => r.tenia || r.entro || r.vendio || r.contado || r.esperado), v); return; }
-    if (t === 'cd') S.t.cd.buscar = v; else if (t === 'mer') S.t.mer.buscar = v; else if (t === 'inv') S.inv.buscar = v; else if (t === 'ing') S.ing.buscar = v; else if (t === 'dist') S.dist.buscar = v; else if (t === 'prod') S.pbuscar = v; else if (t === 'oc') S.oc.buscar = v;
+    if (t === 'cd') S.t.cd.buscar = v; else if (t === 'mer') S.t.mer.buscar = v; else if (t === 'inv') S.inv.buscar = v; else if (t === 'ing') S.ing.buscar = v; else if (t === 'dist') S.dist.buscar = v; else if (t === 'prod') S.pbuscar = v; else if (t === 'oc') S.oc.buscar = v; else if (t === 'ext') S.ext.buscar = v;
     else if (t === 'cc') { S.modal.buscar = v; renderModal(); } if (t !== 'cc') render();
     const el = $(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return;
   }
@@ -1996,6 +2030,8 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.inv) { const pid = ev.target.dataset.inv; const v = ev.target.value.replace(/\D/g, '').slice(0, 5); ev.target.value = v; const I = S.inv; if (v === '') delete I.vals[pid]; else I.vals[pid] = v;
     const n = S.exist[I.suc]?.[pid] || 0; const d = v === '' ? null : +v - n; const c1 = $('invd-' + pid); if (c1) c1.innerHTML = difInv(d); const c2 = $('invv-' + pid); if (c2) c2.innerHTML = d ? moneyS(d * (S.costos[pid] || 0)) : '<span class="muted">—</span>';
     const k = Object.keys(I.vals).length; const b = $('invbtn'); if (b) { b.disabled = !k; b.textContent = k ? `Guardar ajuste (${k} ${k === 1 ? 'producto' : 'productos'})` : 'Anote lo contado para ajustar'; } return; }
+  if (ev.target.dataset.ext) { const pid = ev.target.dataset.ext; const v = ev.target.value.replace(/\D/g, '').slice(0, 4); ev.target.value = v; S.ext.qty[pid] = v;
+    ev.target.classList.toggle('over', !esCocina(+pid) && +v > (S.stock[pid]?.sueltas ?? 0)); const a = $('extaviso'); if (a) a.innerHTML = extAviso(); const b = $('extbtn'); if (b) b.outerHTML = extBoton(); return; }
   if (ev.target.id === 'mernota') { S.t.mer.nota = ev.target.value; return; }
   if (ev.target.id === 'mercant') { const v = ev.target.value.replace(/\D/g, '').slice(0, 3); ev.target.value = v; S.t.mer.cant = v; return; }
   if (ev.target.dataset.vend) { const v = ev.target.value.replace(/\D/g, '').slice(0, 4); ev.target.value = v; S.t.cd.vend[ev.target.dataset.vend] = v; refrescarVenta(ev.target.dataset.vend, true); return; }
