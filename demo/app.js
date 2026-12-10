@@ -338,6 +338,7 @@ function vCierres() {
   </section>`;
 }
 /* ---------- Mermas: lo que reportan las sucursales como vencido, dañado o regalado. Oficina aprueba o rechaza ---------- */
+const puedeDistribuir = () => isOwner() || (S.perfil?.rol === 'operaciones' && S.perfil?.enfoque !== 'distribucion');
 const puedeRevisarMermas = () => isOwner() || S.perfil?.enfoque === 'inventario';
 async function cargarMermas() {
   const M = S.mer; M.cargando = true; M.err = '';
@@ -594,7 +595,7 @@ const avisoExcesos = F => { const ex = excesosBodega(F); return ex.length ? `<di
 const porMandar = F => S.suc.filter(x => pedidoUnidades(F, x.id) > 0 && !listoDe(F, x.id) && !envioDe(x.id, F));
 const botonListo = F => { const n = excesosBodega(F).length ? 0 : porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
 function vPedido() {
-  const F = S.dist.fecha; const cat = S.dist.cat; const pasado = F < hoy();
+  const F = S.dist.fecha; const cat = S.dist.cat; const pasado = F < hoy() || !puedeDistribuir();
   if (!S.pedCargados[F]) asegurarPedidos(F);
   if (!S.suc.some(x => x.id === S.dist.suc)) S.dist.suc = S.suc[0]?.id;
   const todas = S.dist.vista === 'todas';
@@ -608,7 +609,7 @@ function vPedido() {
     ${selFecha('dist.fecha', F)}
     <div class="row"><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
    </div>
-   ${pasado ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}`;
+   ${F < hoy() ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}`;
   const filtros = `<div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
    <div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>`;
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
