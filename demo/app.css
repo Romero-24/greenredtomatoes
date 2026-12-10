@@ -83,7 +83,7 @@ details summary{cursor:pointer;color:var(--muted)}
 @media (max-width:640px){.paso{flex-direction:column;justify-content:center;gap:4px;padding:8px 6px;text-align:center}.paso span{font-size:11.5px;line-height:1.2}}
 .conteo{display:flex;flex-direction:column;gap:16px;border:1px solid var(--line);border-radius:20px;padding:20px}
 .conteo-prod{display:flex;align-items:center;gap:16px}
-.thumb.big{width:72px;height:72px;font-size:24px}
+.thumb.xl{width:72px;height:72px;font-size:24px}
 .conteo-nombre{font-family:var(--f-serif);font-size:30px;line-height:1.15;margin:2px 0}
 .conteo-campos{display:grid;grid-template-columns:1fr 1.4fr;gap:12px}
 .campo{border:2px solid var(--line-strong);background:#FFFFFF;border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left}
@@ -229,3 +229,37 @@ tr.oc-en td{background:var(--olive-soft)}
 .arm-dia-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
 .arm-dia-h h3{margin:0;font-size:20px}
 .arm-dia-h .linkbtn{margin-left:auto}
+/* Tablet de sucursal en pantallas chicas (celular o tablet pequeña): menos marcos, tarjetas compactas */
+@media (max-width:640px){
+  .tab-stage{padding:0 0 32px;gap:0}
+  .device{border:0;border-radius:0;background:transparent;min-height:0}
+  .t-top{padding:12px 16px;gap:10px}
+  .t-top .who{font-size:20px}
+  .t-body{padding:16px;gap:16px}
+  .t-body h1{font-size:26px;line-height:1.15}
+  .top-in{gap:10px;padding-block:8px}
+  .top .brand img{height:30px}
+  .top .brand .sep,.top .brand .app{display:none}
+  .top .me{gap:10px}
+  .top .me .btn{min-height:38px;padding:0 14px;font-size:13px}
+  .big-actions{gap:12px}
+  .big{min-height:0;padding:16px 18px;border-radius:18px;display:grid;grid-template-columns:48px 1fr;column-gap:14px;row-gap:2px;align-items:center}
+  .big .ico{width:48px;height:48px;grid-row:span 2}
+  .big .ico svg{width:22px;height:22px}
+  .big b{font-size:21px;line-height:1.2}
+  .big .muted{font-size:14px!important;line-height:1.35}
+  .big .badge{position:static;grid-column:2;justify-self:start;margin-top:6px}
+  .conteo{padding:14px;gap:12px;border-radius:16px}
+  .conteo-prod{gap:12px}
+  .thumb.xl{width:52px;height:52px;font-size:18px}
+  .conteo-nombre{font-size:23px}
+  .campo{padding:10px 12px}
+  .campo b{font-size:30px}
+  .campo.grande b{font-size:40px}
+  .teclado{gap:8px}
+  .teclado button{height:56px;font-size:24px}
+  .teclado .t-sec{font-size:13px}
+  .conteo-nav .tbtn{min-width:0;flex:1}
+  .tbtn{min-height:52px;font-size:15px;padding:0 20px}
+  .sticky-foot .tbtn{flex:1}
+}

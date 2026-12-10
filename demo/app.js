@@ -1250,9 +1250,9 @@ const cargarScript = src => new Promise((ok, mal) => { if (document.querySelecto
 /* ---------- Cierre del día por pasos: 1 cinta · 2 contar · 3 revisar y firmar ---------- */
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const contado = (cd, pid) => cd.quedan[pid] !== undefined && cd.quedan[pid] !== '';
-const esInicial = () => !(S.t.relevantes && S.t.relevantes.length);
+const sinProductos = () => !(S.t.relevantes && S.t.relevantes.length);
 function ordenCierre() { const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i])); const cd = S.t.cd || {};
-  const base = esInicial() ? S.t.prods : S.t.prods.filter(p => S.t.relevantes.includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || (cd.quedan && contado(cd, p.id)));
+  const base = S.t.prods.filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || (cd.quedan && contado(cd, p.id)));
   return base.slice().sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.id - b.id); }
 function nuevoCd() { return { vend: {}, quedan: {}, cinta: '', client: uuid(), paso: 1, i: 0, campo: 'quedan', lista: false, buscar: '' }; }
 const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Contar lo que queda', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
@@ -1270,7 +1270,7 @@ function tCierre() {
   if (cd.paso === 2) {
     const otros = S.t.prods.filter(x => !prods.some(y => y.id === x.id));
     const agregar = otros.length ? `<div class="row"><select id="cdagregar" style="flex:1;min-width:0;height:48px;font-size:16px"><option value="">+ ¿Tiene otro producto? Agréguelo aquí…</option>${otros.map(x => `<option value="${x.id}">${h(x.nombre)}</option>`).join('')}</select></div>` : '';
-    const aviso = esInicial() ? '<div class="flash warn" style="font-size:15px">Primer cierre de la sucursal: cuente <b>todo</b> lo que hay. Será su inventario inicial. Desde mañana solo aparecerán los productos que le envían.</div>' : `<span class="muted small">Se muestran los ${prods.length} productos de esta sucursal (lo que le han enviado y lo que le quedaba).</span>`;
+    const aviso = sinProductos() && !prods.length ? '<div class="note" style="font-size:15px">Todavía no hay productos para contar: aparecen cuando la sucursal recibe su primer envío. Si tiene algún producto, agréguelo abajo.</div>' : `<span class="muted small">Se muestran los ${prods.length} productos de esta sucursal (lo que le han enviado y lo que le quedaba).</span>`;
     const busc = aviso + `<div class="row"><input id="cdbuscar" data-buscar="cd" value="${h(cd.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:0;height:48px;font-size:17px"><button class="tbtn ghost" data-act="cdLista">${cd.lista ? 'Uno por uno' : 'Ver lista'}</button></div>`;
     const prog = `<div><div class="row" style="justify-content:space-between"><span class="muted">Contados</span><b>${done} de ${prods.length}</b></div><div class="progress"><i style="width:${prods.length ? done / prods.length * 100 : 0}%"></i></div></div>`;
     const resultados = cd.buscar ? prods.filter(p => norm(p.nombre).includes(norm(cd.buscar))) : null;
@@ -1279,12 +1279,12 @@ function tCierre() {
       return top + prog + busc + `${agregar}<div class="note" style="font-size:15px">${resultados ? "Toque el producto para contarlo." : "Esta es la lista de todo. Toque un producto para contarlo, o use <b>Uno por uno</b> para ir en orden con el teclado."}</div><div>${lista.map(p => `<button class="cd-item ${contado(cd, p.id) ? 'done' : ''}" data-act="cdIr" data-v="${p.id}">${thumb(p)}<span class="nm">${h(p.nombre)}</span><span class="vals">${cd.vend[p.id] ? `<span class="muted small">Vendió ${cd.vend[p.id]}</span>` : ''}<b>${contado(cd, p.id) ? 'Quedan ' + cd.quedan[p.id] : 'Sin contar'}</b></span></button>`).join('') || '<div class="note">No hay productos con ese nombre.</div>'}</div>
        <div class="sticky-foot"><button class="tbtn primary" data-act="cdPaso" data-v="3" style="margin-left:auto">Revisar y firmar →</button></div>`;
     }
-    cd.i = Math.max(0, Math.min(cd.i, prods.length - 1)); const p = prods[cd.i]; if (!p) return top + '<div class="note">No hay productos cargados. Conéctese a internet una vez.</div>';
+    cd.i = Math.max(0, Math.min(cd.i, prods.length - 1)); const p = prods[cd.i]; if (!p) return top + busc + agregar + `<div class="sticky-foot"><button class="tbtn primary" data-act="cdPaso" data-v="3" style="margin-left:auto">Revisar y firmar →</button></div>`;
     const cat = S.cats.find(c => c.id === p.categoria_id)?.nombre || '';
     const val = k => cd[k][p.id] ?? '';
     return top + prog + busc + `
      <div class="conteo">
-      <div class="conteo-prod"><span class="thumb big c-${p.categoria_id}">${h(initials(p.nombre))}</span><div><span class="eyebrow">${h(cat)} · ${cd.i + 1} de ${prods.length}</span><h2 class="conteo-nombre">${h(p.nombre)}</h2>${cd.auto?.[p.id] !== undefined ? `<span class="auto-tag">Vendidos según la cinta: ${cd.auto[p.id]}</span>` : ''}</div></div>
+      <div class="conteo-prod"><span class="thumb xl c-${p.categoria_id}">${h(initials(p.nombre))}</span><div><span class="eyebrow">${h(cat)} · ${cd.i + 1} de ${prods.length}</span><h2 class="conteo-nombre">${h(p.nombre)}</h2>${cd.auto?.[p.id] !== undefined ? `<span class="auto-tag">Vendidos según la cinta: ${cd.auto[p.id]}</span>` : ''}</div></div>
       <div class="conteo-campos">
        <button class="campo ${cd.campo === 'vend' ? 'on' : ''}" data-act="cdCampo" data-v="vend"><span>Vendidos (cinta)</span><b>${val('vend') === '' ? '—' : val('vend')}</b></button>
        <button class="campo grande ${cd.campo === 'quedan' ? 'on' : ''}" data-act="cdCampo" data-v="quedan"><span>Quedan (cuente)</span><b>${val('quedan') === '' ? '?' : val('quedan')}</b></button>
@@ -1328,8 +1328,8 @@ function cintaBox(cd) {
   const fechaMal = L?.fecha && L.fecha !== hoy();
   return `<div class="panel stack cinta-box">
    <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>Cinta de la caja</h3><span class="muted small">Tome foto del <b>cierre de día</b> y del <b>reporte de ventas de items</b>. Si la cinta es larga, tome varias fotos. Es opcional: también puede anotar todo a mano.</span></div>
-   <div class="row"><label class="tbtn primary" for="fcam" style="display:inline-flex;align-items:center">Tomar foto</label><label class="tbtn" for="fgal" style="display:inline-flex;align-items:center">Subir foto</label></div></div>
-   <input type="file" id="fcam" accept="image/*" capture="environment" hidden><input type="file" id="fgal" accept="image/*" multiple hidden>
+   <div class="row"><label class="tbtn primary" for="fcam" style="display:inline-flex;align-items:center">Tomar foto</label></div></div>
+   <input type="file" id="fcam" accept="image/*" capture="environment" hidden>
    ${fotos.length ? `<div class="thumbs">${fotos.map((f, i) => `<div class="th"><img src="${f.url}" alt="Foto ${i + 1} de la cinta">${cd.leyendo || cd.lectura ? '' : `<button data-act="fotoDel" data-v="${i}" aria-label="Quitar foto">×</button>`}</div>`).join('')}</div>` : ''}
    ${fotos.length && !cd.leyendo && !cd.lectura ? `<div><button class="tbtn primary" data-act="leerCinta">Leer cinta (${fotos.length} ${fotos.length === 1 ? 'foto' : 'fotos'})</button></div>` : ''}
    ${cd.leyendo ? '<div class="flash warn">Leyendo la cinta… tarda unos segundos.</div>' : ''}
@@ -1380,8 +1380,7 @@ function tablet() {
   const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis };
   return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span>${DEMO ? '<span class="proto">Demo</span>' : ''}<div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
   <div class="tab-stage"><div class="device"><div class="t-top"><span class="who">${h(sucNombre(S.perfil?.sucursal_id) || S.perfil?.nombre)}</span><span class="sub">Tablet de sucursal</span><span class="net ${S.t.online ? '' : 'off'}" id="net"></span></div>
-  <div class="t-body">${views[S.t.view]()}</div></div>
-  <p class="hint">Si se va el internet, la tablet sigue funcionando: guarda las recepciones y el cierre, y los envía sola cuando vuelve la señal. La sucursal nunca ve cuánto inventario debería tener.</p></div>`;
+  <div class="t-body">${views[S.t.view]()}</div></div></div>`;
 }
 function renderNet() { const n = $('net'); if (!n) return; n.className = 'net' + (S.t.online ? '' : ' off'); n.innerHTML = `<i></i>${S.t.online ? (S.t.syncing ? 'Enviando…' : 'En línea') : 'Sin internet'}${S.t.queue.length ? ` · ${S.t.queue.length} en espera` : ''}`; }
 
