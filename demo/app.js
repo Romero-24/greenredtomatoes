@@ -278,7 +278,7 @@ const prodCell = (p, sub) => `<div class="prod">${thumb(p)}<span><b style="font-
 const stepper = (key, val, cls = '') => `<span class="step ${cls}"><button data-act="dec" data-key="${key}" aria-label="Restar">−</button><input data-key="${key}" inputmode="numeric" value="${val ?? ''}" placeholder="0" aria-label="Cantidad"><button data-act="inc" data-key="${key}" aria-label="Sumar">+</button></span>`;
 const getKey = k => k.split('.').reduce((o, x) => o?.[x], S);
 function setKey(k, v) { const a = k.split('.'); const last = a.pop(); const o = a.reduce((o, x) => (o[x] ??= {}), S); o[last] = v; }
-const head = (eyebrow, title, desc, right = '') => `<div class="head"><div><span class="eyebrow">${eyebrow}</span><h1>${title}</h1>${desc ? `<p>${desc}</p>` : ''}</div>${right}</div>`;
+const head = (eyebrow, title, desc, right = '') => `<div class="head"><div><span class="eyebrow">${eyebrow}</span><h1>${title}</h1></div>${right}</div>`;
 const envioHoy = s => S.envios.find(e => e.sucursal_id === s && e.fecha === hoy() && (e.origen === 'plan' || e.origen === 'pedido'));
 const tocaHoy = s => (S.plan[s]?.days || []).includes(diaSemana(hoy()));
 const ultimaVisita = s => S.visitas.filter(v => v.sucursal_id === s).sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
@@ -332,7 +332,7 @@ function vCierres() {
     <div class="kpi ${merPend ? 'warn' : ''}"><span class="muted">Mermas del día</span><b class="num">${own ? money(val(merTodas)) : sum(merTodas.map(m => m.cantidad)) + ' u'}</b><span class="muted">${merPend ? merPend + ' por aprobar' : merTodas.length ? 'todas revisadas' : 'ninguna reportada'}</span></div>
    </div>
    <div class="tbl-wrap"><table><thead><tr><th>Sucursal</th><th>Cierre</th><th class="r">Cinta</th><th class="r">Vendió</th><th class="r">Merma</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>
-   <p class="muted small" style="margin:0">Las sucursales ya no cuentan lo que queda: el inventario se calcula con lo que reciben, lo que venden y las mermas aprobadas. Las diferencias aparecen cuando supervisión cuenta en una visita.</p>
+   
   </section>`;
 }
 /* ---------- Mermas: lo que reportan las sucursales como vencido, dañado o regalado. Oficina aprueba o rechaza ---------- */
@@ -409,7 +409,7 @@ function vInvSuc() {
    </tbody></table></div>
    <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field" style="flex:1;min-width:220px;max-width:460px"><label for="invmotivo">Motivo del ajuste</label><input id="invmotivo" data-key="inv.motivo" value="${h(I.motivo)}" placeholder="Ej. Inventario inicial con la dueña"></div>
     <button class="btn primary" id="invbtn" data-act="invGuardar" ${nCambios ? '' : 'disabled'}>${nCambios ? `Guardar ajuste (${nCambios} ${nCambios === 1 ? 'producto' : 'productos'})` : 'Anote lo contado para ajustar'}</button></div>
-   <p class="muted small" style="margin:0">Solo se ajustan los productos donde escribió un número; los demás quedan como están. El ajuste queda en la bitácora con su nombre y el motivo, y desde ese momento el sistema sigue calculando a partir de lo contado.</p>
+   
   </section>`;
 }
 const difInv = d => d == null ? '<span class="muted">—</span>' : d === 0 ? '<span class="pos">Cuadra</span>' : `<span class="${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${d}</span>`;
@@ -459,7 +459,7 @@ function vCompras() {
   const grupos = {}; for (const [pid, n] of elegidos) { const g = editando ? O.prov : (O.provDe[pid] || ''); (grupos[g] ??= []).push([pid, n]); }
   const ordenG = Object.keys(grupos).sort((a, b) => (a === '' ? -1 : b === '' ? 1 : provNom(a).localeCompare(provNom(b))));
   const itemOc = ([pid, n]) => `<div class="oc-item"><span class="nm">${h(S.P[pid]?.nombre)}${S.costos[pid] != null ? `<br><span class="muted small">${money(S.costos[pid])} c/u</span>` : ''}${editando ? '' : `<select class="oc-prov${O.provDe[pid] ? '' : ' falta'}" data-key="oc.provDe.${pid}" aria-label="Proveedor de ${h(S.P[pid]?.nombre)}"><option value="">Elegir proveedor…</option>${provsOrd.map(p => `<option value="${p.id}"${+O.provDe[pid] === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select>`}</span>${stepper('oc.qty.' + pid, n)}<button class="x" data-act="ocQuitar" data-v="${pid}" aria-label="Quitar ${h(S.P[pid]?.nombre)}">×</button></div>`;
-  const nuevo = own ? `<section class="panel stack" id="ocform"><div class="panel-h" style="margin:0"><h2>${editando ? 'Editar pedido ' + h(editando.codigo) : 'Nuevo pedido'}</h2>${editando ? '<button class="btn" data-act="ocEditNo">Cancelar edición</button>' : '<span class="muted small">Puede mezclar proveedores: al guardar se hace un pedido para cada uno.</span>'}</div>
+  const nuevo = own ? `<section class="panel stack" id="ocform"><div class="panel-h" style="margin:0"><h2>${editando ? 'Editar pedido ' + h(editando.codigo) : 'Nuevo pedido'}</h2>${editando ? '<button class="btn" data-act="ocEditNo">Cancelar edición</button>' : ''}</div>
    <div class="row" style="align-items:flex-end;gap:12px">
     ${editando ? `<div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${provsOrd.map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>` : ''}
     <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}" min="${hoy()}"></div>
@@ -620,7 +620,7 @@ function vPedido() {
       const tot = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0));
       return `<tr><td class="stick">${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td>${cells}<td class="r"><b id="tr-${p.id}" class="${!esCocina(p.id) && libreBodega(p.id, F) < 0 ? 'neg' : ''}">${tot || ''}</b><br><span class="muted small" id="bdt-${p.id}">${esCocina(p.id) ? 'cocina' : 'de ' + (libreBodega(p.id, F) + sum(S.suc.filter(z => !envioDe(z.id, F)).map(z => S.pedidos[F]?.[z.id]?.[p.id] || 0))) + ' en bodega'}</span></td></tr>`;
     }).join('');
-    cuerpo = `<p class="muted small" style="margin:0">En cada casilla: <b>15R</b> = lo que tiene ahora la sucursal · el número que escribe = lo que se le manda · <b>= 25</b> = con cuánto va a quedar. Para marcar una sucursal como lista, ábrala en su pestaña.</p>
+    cuerpo = `
    <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id); return `<th class="r">${h(x.nombre)}<br><span class="muted small">${S.ultCierre[x.id] ? 'cierre ' + fFecha(S.ultCierre[x.id]) : 'sin datos todavía'}</span>${st === 'listo' || st === 'armado' ? `<br><b class="small" style="color:var(--olive)">✓ ${stT.toLowerCase()}</b>` : ''}</th>`; }).join('')}<th class="r">Total</th></tr></thead>
    <tbody>${rows || '<tr><td colspan="9" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody>
    <tfoot><tr class="sub"><td class="stick">Unidades a enviar</td>${S.suc.map(x => `<td class="r"><b id="tc-${x.id}">${pedidoUnidades(F, x.id) || ''}</b></td>`).join('')}<td></td></tr></tfoot></table></div>`;
@@ -628,11 +628,10 @@ function vPedido() {
     const su = S.dist.suc; const [st, stT] = estadoDist(F, su); const e = envioDe(su, F); const L = listoDe(F, su); const b = bloq(su);
     const rows = prods.map(p => { const v = S.pedidos[F]?.[su]?.[p.id]; const r = R(su, p.id);
       return `<tr><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r" id="bd-${p.id}">${bodegaCelda(p.id, F, su)}</td><td class="r"><input class="ped-in ${!e && !esCocina(p.id) && (v || 0) > libreBodega(p.id, F, su) ? 'over' : ''}" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
-    const accion = e ? `<span class="muted small">Ya se armó (<span class="mono">${h(e.codigo)}</span>). Para cambiarlo hay que anular el envío en Envíos.</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>`
-      : L && S.listaOk ? `<span class="muted small">✓ Lista para armar${L.listo_por ? ' · la marcó ' + h(L.listo_por) : ''}. Bodega ya la puede preparar.</span>${pasado ? '' : `<button class="btn" data-act="dEditar" data-v="${su}">Volver a editar</button>`}`
-      : pasado ? '' : `<span class="muted small">Se guarda solo mientras escribe.</span>`;
+    const accion = e ? `<span class="muted small mono">${h(e.codigo)}</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>`
+      : L && S.listaOk ? `<span class="muted small">${L.listo_por ? 'Marcó ' + h(L.listo_por) : ''}</span>${pasado ? '' : `<button class="btn" data-act="dEditar" data-v="${su}">Volver a editar</button>`}`
+      : pasado ? '' : '';
     cuerpo = `<div class="suc-head"><div><h3 style="margin:0"><span class="dot" style="background:${colorSuc(su)}"></span>${h(sucNombre(su))}</h3><span class="muted small">Tiene ahora (R): ${inv(su)}</span></div><span class="pill ${pills[st]}">${stT}</span></div>
-   ${e ? `<div class="flash warn small">Las cantidades están bloqueadas porque el envío de ${h(sucNombre(su))} para este día ya se armó (<span class="mono">${h(e.codigo)}</span>). Para cambiarlas, anule ese envío en <button class="linkbtn" data-act="irEnvios" data-v="${F}">Envíos</button>: la distribución se vuelve a abrir.</div>` : L && S.listaOk && !pasado ? `<div class="flash warn small">Está bloqueada porque ya se mandó a armar. Para cambiar algo, toque <b>Volver a editar</b> al final de la tabla.</div>` : ''}
    <div class="tbl-wrap ped-suc"><table><thead><tr><th>Producto</th><th class="r">Tiene ahora</th><th class="r" title="Lo que queda libre en bodega después de lo asignado a otras sucursales y días">En bodega</th><th class="r">Enviar</th><th class="r">Va a quedar con</th></tr></thead>
    <tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody></table></div>
    <div class="row ped-pie"><span><b id="tc-${su}">${pedidoUnidades(F, su) || 0}</b> <span class="muted">unidades a enviar a ${h(sucNombre(su))} (todas las categorías)</span></span><div class="row" style="gap:10px;align-items:center">${accion}</div></div>`;
@@ -675,7 +674,7 @@ function cardsArmar(F) {
     if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${K}">Armar</button></div></div>${avisoBod}</div>`;
     const filas = ped.map(([pid, n]) => { const p = S.P[pid]; const bod = S.stock[pid]?.sueltas ?? 0; const poco = p?.categoria_id !== 'coc' && bod < (+qty[pid] || 0);
       return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${K}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ' <span class="neg small">no alcanza</span>' : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${K}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
-    return `<div class="desp-card arm-open"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div class="muted small">Marque cada producto cuando lo ponga en el envío. Si no hay suficiente, cambie la cantidad a lo que sí va.</div></div><div class="row"><button class="btn" data-act="armCerrar">Cerrar</button></div></div>
+    return `<div class="desp-card arm-open"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b></div><div class="row"><button class="btn" data-act="armCerrar">Cerrar</button></div></div>
       <div class="arm-list">${filas}</div>
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px"><span class="muted"><b>${hechos} de ${ped.length}</b> marcados · <span id="armtot-${K}">${total} unidades</span></span><button class="btn primary" data-act="armListo" data-v="${K}" ${hechos === ped.length && ped.length ? '' : 'disabled'}>${hechos === ped.length ? 'Envío armado' : 'Marque todos los productos'}</button></div></div>`;
   }).join('');
@@ -691,7 +690,7 @@ function vArmado() {
       return `<div class="arm-dia"><div class="arm-dia-h"><h3>${nomFecha(f)}</h3><span class="muted small">${n ? n + (n === 1 ? ' por armar' : ' por armar') : cards ? 'Todo armado' : ''}</span><button class="linkbtn" data-act="irDist" data-v="${f}">Ver la distribución</button></div>
         ${cards || `<div class="note">${decidiendo.length ? 'Todavía no hay sucursales listas para armar este día.' : 'No hay distribución para hoy.'}</div>`}
         ${decidiendo.length ? `<div class="note small">Todavía se está decidiendo: <b>${decidiendo.map(x => h(x.nombre)).join(', ')}</b>.</div>` : ''}</div>`; }).join('');
-    cuerpo = secs + `<p class="muted small" style="margin:0">Aquí aparece todo lo que ya se mandó a armar desde Distribución, de hoy y de los próximos días, ordenado por fecha de entrega. Se puede armar con anticipación.</p>`;
+    cuerpo = secs + ``;
   } else {
     const { cards, lista, decidiendo } = cardsArmar(F); const sin = S.suc.filter(s => !lista.includes(s) && !decidiendo.includes(s)).map(s => s.nombre);
     cuerpo = `<div class="row" style="justify-content:space-between"><b class="fecha-txt">${nomFecha(F)}</b><button class="btn" data-act="irDist" data-v="${F}">Ver la distribución</button></div>
@@ -707,7 +706,7 @@ function vPlan() {
   const planRows = S.suc.map(s => {
     const pl = S.plan[s.id];
     const days = DAYS.map((d, i) => `<td class="r" style="padding-inline:3px">${own ? `<button class="day ${pl.days.includes(i) ? 'on' : ''}" data-act="pday" data-s="${s.id}" data-v="${i}" aria-pressed="${pl.days.includes(i)}" aria-label="${DAYN[i]}">${d}</button>` : `<span class="day ${pl.days.includes(i) ? 'on' : ''}" style="display:inline-grid">${d}</span>`}</td>`).join('');
-    const edit = S.planEdit === s.id ? `<tr><td colspan="10"><div class="edit-box"><b style="color:var(--ink)">Pedido base de ${h(s.nombre)}</b><span class="muted small">Cantidad que se sugiere enviar. Cocina: unidades, todos los días. Lo demás: paquetes, los días marcados. Se guarda al tocar "Listo".</span>
+    const edit = S.planEdit === s.id ? `<tr><td colspan="10"><div class="edit-box"><b style="color:var(--ink)">Pedido base de ${h(s.nombre)}</b>
      ${Object.keys(pl.items).map(pid => `<div class="row" style="justify-content:space-between">${prodCell(S.P[pid], S.P[pid].categoria_id === 'coc' ? 'unidades' : S.P[pid].por_paquete + ' u por paquete')}${stepper('plan.' + s.id + '.items.' + pid, pl.items[pid])}</div>`).join('')}
      <div class="row"><select id="planadd" data-key="planAdd" style="flex:1;min-width:0"><option value="">+ Agregar producto…</option>${activos().filter(p => !(p.id in pl.items)).map(p => `<option value="${p.id}">${h(p.nombre)}</option>`).join('')}</select><button class="btn primary" data-act="planDone">Listo</button></div></div></td></tr>` : '';
     return `<tr><td><b>${h(s.nombre)}</b></td>${days}<td class="small">${pedidoTxt(s.id)}</td><td class="r">${own && S.planEdit !== s.id ? `<button class="btn" data-act="planEdit" data-v="${s.id}">Editar</button>` : ''}</td></tr>${edit}`;
@@ -762,7 +761,7 @@ const extFila = p => { const v = S.ext.qty[p.id] ?? ''; const bod = S.stock[p.id
   return `<tr><td>${h(p.nombre)}</td><td class="r">${coc ? '<span class="muted small">cocina</span>' : `<span class="${bod <= 0 ? 'neg' : ''}">${Math.max(0, bod)}</span>`}</td><td class="r"><input class="ped-in ${!coc && +v > bod ? 'over' : ''}" data-ext="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="0" aria-label="Mandar ${h(p.nombre)}"></td></tr>`; };
 function panelExtra(F) {
   const X = S.ext; const pasado = F < hoy();
-  if (!X.abierto) return `<section class="panel"><div class="row" style="justify-content:space-between;align-items:center;gap:10px"><div><h2 style="margin:0">Envío extra</h2><span class="muted small">Para una emergencia: se puede mandar aunque la sucursal ya tenga su envío del día.</span></div>${pasado ? '' : `<button class="btn primary" data-act="extAbrir">+ Nuevo envío extra</button>`}</div></section>`;
+  if (!X.abierto) return `<section class="panel"><div class="row" style="justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0">Envío extra</h2>${pasado ? '' : `<button class="btn primary" data-act="extAbrir">+ Nuevo envío extra</button>`}</div></section>`;
   const elegidos = activos().filter(p => +X.qty[p.id] > 0 || X.qty[p.id] === '');
   const res = X.buscar ? activos().filter(p => norm(p.nombre).includes(norm(X.buscar)) && !elegidos.includes(p)).slice(0, 12) : [];
   return `<section class="panel stack"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Nuevo envío extra · ${fFecha(F)}</h2><button class="btn" data-act="extCerrar">Cancelar</button></div>
@@ -786,7 +785,7 @@ function vEnvios() {
    ${delDia.map(envioCard).join('') || '<div class="note">No hay envíos para este día.</div>'}
    ${sinArmar.length ? `<div class="flash warn small">Falta armar: ${sinArmar.map(h).join(', ')}. <button class="linkbtn" data-act="irArmar" data-v="${F}">Ir a armar</button></div>` : ''}</section>
   ${panelExtra(F)}
-  ${pendientes.length ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Otros días sin recibir</h2><span class="muted small">Programados o todavía no recibidos por la sucursal</span></div>
+  ${pendientes.length ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Otros días sin recibir</h2></div>
    ${pendientes.map(e => `<div class="row small" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0"><span><b>${fFecha(e.fecha)}</b> · ${h(sucNombre(e.sucursal_id))} <span class="mono muted">${e.codigo}</span></span><span>${ST[e.estado]} <button class="linkbtn" data-act="irEnvios" data-v="${e.fecha}">Ver</button></span></div>`).join('')}</section>` : ''}
   <section class="panel"><div class="panel-h"><h2>Historial · últimas dos semanas</h2></div><div class="tbl-wrap"><table><thead><tr><th>Envío</th><th>Para el</th><th>Sucursal</th><th>Salió</th><th class="r">Productos</th><th>Estado</th><th>Recibió</th></tr></thead><tbody>
   ${S.envios.filter(e => e.fecha <= hoy()).map(e => { const it = itemsEnvio(e); const dif = it.filter(i => i.r != null && i.r !== i.n).length;
@@ -831,7 +830,7 @@ async function mostrarQR(id) {
   S.modal = { tipo: 'info', titulo: 'Envío ' + e.codigo, html: `<div class="qr-box"><div id="qrimg" class="qr-img" aria-label="Código QR del envío ${h(e.codigo)}"><span class="muted">Generando QR…</span></div>
     <div class="qr-cod mono">${h(e.codigo)}</div><p style="margin:0">Para <b>${h(sucNombre(e.sucursal_id))}</b> · ${itemsEnvio(e).length} productos</p>
     <button class="btn primary wa-btn" data-act="qrWa" data-v="${e.id}">${ICON_WA} Enviar al repartidor por WhatsApp</button>
-    <p class="muted small" style="margin:0">El repartidor lo muestra en su celular al llegar. En la tablet: <b>Recibir envío → Escanear QR</b>. Si la cámara no lee, que escriban el código.</p></div>` };
+    </div>` };
   renderModal();
   try { await cargarScript(QR_LIB); const box = $('qrimg'); if (!box) return; box.innerHTML = '';
     box.appendChild(qrCanvas(urlEnvio(e.codigo), 260)); }
@@ -847,7 +846,7 @@ function vSuper() {
     const V = S.visit; const answered = S.checklist.every(c => V.res[c.id]); const counted = V.conteo.every(pid => V.counts[pid] !== undefined && V.counts[pid] !== '');
     today = `<div class="stack"><div class="panel-h" style="margin:0"><h2>Visita a ${h(sucNombre(V.suc))}</h2><button class="btn" data-act="vCancel">Cancelar</button></div>
      <div>${S.checklist.map(c => `<div class="ck"><span>${h(c.texto)}</span><div class="okbad"><button data-act="ck" data-i="${c.id}" data-v="ok" aria-pressed="${V.res[c.id] === 'ok'}">Bien</button><button data-act="ck" data-i="${c.id}" data-v="mal" aria-pressed="${V.res[c.id] === 'mal'}">Hay problema</button></div>${V.res[c.id] === 'mal' ? `<input data-key="visit.notes.${c.id}" value="${h(V.notes[c.id] || '')}" placeholder="¿Qué encontró? ¿Qué se hizo?">` : ''}</div>`).join('')}</div>
-     <div class="stack" style="gap:6px"><h3>Conteo sorpresa</h3><span class="muted small">Cuente estos productos en la sucursal. La diferencia contra el sistema se ve al terminar.</span>
+     <div class="stack" style="gap:6px"><h3>Conteo sorpresa</h3>
      ${V.conteo.map(pid => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0">${prodCell(S.P[pid])}${stepper('visit.counts.' + pid, V.counts[pid])}</div>`).join('')}</div>
      <button class="btn primary" data-act="vFinish" ${answered && counted ? '' : 'disabled'}>${answered && counted ? 'Terminar visita' : 'Responda todo el checklist y el conteo'}</button></div>`;
   } else if (hoyV) {
@@ -856,7 +855,7 @@ function vSuper() {
      <div class="note">Conteo sorpresa: ${hoyV.visita_conteos.map(c => { const d = c.contado - c.sistema; return `${h(S.P[c.producto_id]?.nombre)} ${d === 0 ? 'cuadra' : `<b class="${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${d}</b>`}`; }).join(' · ')}</div></div>`;
   } else {
     const sorted = S.suc.slice().sort((a, b) => (ultimaVisita(a.id)?.fecha || '0').localeCompare(ultimaVisita(b.id)?.fecha || '0')); const sug = sorted[0]?.id;
-    today = `<div class="stack"><h2>Visita de hoy</h2><p class="muted" style="margin:0">Se sugiere la sucursal que lleva más días sin visita.</p>
+    today = `<div class="stack"><h2>Visita de hoy</h2>
      <div class="tbl-wrap"><table><tbody>${sorted.map(s => { const lv = ultimaVisita(s.id); return `<tr><td><b>${h(s.nombre)}</b>${s.id === sug ? ' <span class="pill bad">Sugerida</span>' : ''}</td><td class="muted">${lv ? `Última: ${fFecha(lv.fecha)} · hace ${diasDesde(lv.fecha)} días` : 'Más de un mes'}</td><td class="r"><button class="btn ${s.id === sug ? 'primary' : ''}" data-act="vStart" data-v="${s.id}">Empezar</button></td></tr>`; }).join('')}</tbody></table></div></div>`;
   }
   const hist = S.visitas.slice(0, 20).map(v => { const probs = v.visita_respuestas.filter(r => !r.ok);
@@ -892,8 +891,7 @@ function vSemana() {
    <div class="kpi ${tot.fv + tot.sv < 0 ? 'bad' : ''}"><span class="muted">Neto</span><b class="num">${moneyS(tot.fv + tot.sv)}</b><span class="muted">faltante menos sobrante</span></div>
   </div>
   <section class="panel"><div class="panel-h"><div class="seg2" role="group" aria-label="Vista"><button data-act="wmode" data-v="resumen" aria-pressed="${!cuadro}">Vista resumida</button><button data-act="wmode" data-v="cuadro" aria-pressed="${cuadro}">Cuadro completo</button></div><span class="muted small">${cuadro ? 'Mismo orden de columnas que el cuadro RETAIL' : 'Ventas por día según la cinta'}</span></div>
-  ${cuadro ? semCuadro(rows) : semResumida(rows)}</section>
-  <p class="hint" style="text-align:left">${cuadro ? 'Venta total = inicial + entradas − inventario final − merma aprobada. Diferencia = venta cinta − venta total (negativo = falta producto).' : '"Debía quedar" = inicial + entró − vendido − merma aprobada. "Quedó" incluye los conteos de supervisión y los ajustes; si nadie contó, es igual.'} Solo la dueña ve esta pantalla.</p>`}`;
+  ${cuadro ? semCuadro(rows) : semResumida(rows)}</section>`}`;
 }
 function semResumida(rows) {
   const by = Object.fromEntries(rows.map(r => [r.producto_id, r]));
@@ -1185,7 +1183,7 @@ function vEquipo() {
     <td class="r" style="white-space:nowrap"><button class="btn" data-act="empCodigo" data-v="${p.id}">Nuevo código</button> <button class="btn" data-act="empPin" data-v="${p.id}">Nuevo PIN</button> <button class="btn ${p.activo ? 'danger' : ''}" data-act="empActivo" data-v="${p.id}">${p.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin empleados.</td></tr>'); }).join('');
   return head('Accesos', 'Equipo', 'Usuarios de oficina y empleados de cada sucursal. Cada empleado tiene un código para marcar asistencia y un PIN para firmar recepciones y cierres.') + `
   <section class="panel"><div class="panel-h"><h2>Oficina</h2></div><div class="tbl-wrap"><table><thead><tr><th>Persona</th><th>Perfil</th><th>Qué puede hacer</th></tr></thead><tbody>${ofi}</tbody></table></div></section>
-  <section class="panel stack"><div class="panel-h" style="margin:0"><h2>Empleados de sucursal</h2><span class="muted small">El código es para marcar entrada y salida. Entrégueselo solo a esa persona.</span></div>
+  <section class="panel stack"><div class="panel-h" style="margin:0"><h2>Empleados de sucursal</h2></div>
    <div class="row" style="align-items:flex-end;gap:12px"><div class="field" style="flex:2;min-width:180px"><label for="empnom">Nombre</label><input id="empnom" placeholder="Ej. Ana Pérez"></div>
     <div class="field" style="flex:1;min-width:140px"><label for="empsuc">Sucursal</label><select id="empsuc">${S.suc.map(s => `<option value="${s.id}">${h(s.nombre)}</option>`).join('')}</select></div>
     <div class="field" style="flex:1;min-width:140px"><label for="emppue">Puesto (opcional)</label><input id="emppue" placeholder="Ej. Cajera"></div>
@@ -1271,7 +1269,7 @@ function tHome() {
   return `<div><span class="eyebrow">${fechaLarga()}</span><h1>¿Qué va a hacer?</h1></div>
   <button class="big asis-big" data-act="asIr"><span class="ico">${ICON.asistencia}</span><b>Marcar entrada / salida</b><span class="muted" style="font-size:16px">Con su código personal y una foto.</span></button>
   <div class="big-actions">
-   <button class="big" data-act="tview" data-v="recibir"><span class="ico">${ICON.scan}</span><b>Recibir envío</b><span class="muted" style="font-size:16px">Escanee el QR del envío y cuente lo que llegó.</span>${pend ? `<span class="badge">${pend} por recibir</span>` : ''}</button>
+   <button class="big" data-act="tview" data-v="recibir"><span class="ico">${ICON.scan}</span><b>Recibir envío</b>${pend ? `<span class="badge">${pend} por recibir</span>` : ''}</button>
    <button class="big" data-act="${c ? (puedeCorregir() ? 'cdCorregir' : 'nada') : 'tview'}" data-v="cierre" ${c && !puedeCorregir() ? 'disabled' : ''}><span class="ico">${ICON.cierre}</span><b>Cierre del día</b><span class="muted" style="font-size:16px">${c ? 'Ya cerró hoy: ' + h(c.firmado_por) + ' a las ' + fHora(c.cerrado_en) + (puedeCorregir() ? '. Toque para corregir (hasta 15 min después).' : '') : 'Foto de la cinta, revisar lo vendido y firmar.'}</span>${c ? '<span class="badge" style="background:var(--olive)">Hecho</span>' : ''}</button>
   </div>
   <button class="big asis-big mer-big" data-act="merIr"><span class="ico">${ICON.merma}</span><span class="mer-big-tx"><b>Reportar merma</b><span class="muted" style="font-size:16px">Producto vencido, dañado o regalado.</span></span>${(S.t.mermas || []).some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${S.t.mermas.filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>
@@ -1280,7 +1278,7 @@ function tHome() {
 function tRecibir() {
   const viejo = e => e.paquetes?.length > 0;
   return `<button class="back" data-act="tview" data-v="home">← Inicio</button><div class="row" style="justify-content:space-between"><h1>Recibir envío</h1><button class="btn" data-act="tReload">Actualizar</button></div>
-  <button class="big asis-big" data-act="tview" data-v="qr"><span class="ico">${ICON.qr}</span><b>Escanear QR del envío</b><span class="muted" style="font-size:16px">Pídale al repartidor que le muestre el código en su celular.</span></button>
+  <button class="big asis-big" data-act="tview" data-v="qr"><span class="ico">${ICON.qr}</span><b>Escanear QR del envío</b></button>
   <h3 style="margin:8px 0 0">En camino a esta sucursal</h3>
   ${S.t.envios.map(e => `<button class="env-card" data-act="${viejo(e) ? 'startScan' : 'rcAbrir'}" data-v="${viejo(e) ? e.id : e.codigo}"><span class="ico" style="width:52px;height:52px;display:grid;place-items:center">${ICON.box}</span><span style="display:flex;flex-direction:column"><b>${e.codigo}</b><span class="muted">${e.entregado_en ? `Lo dejó ${h(e.entregado_por)} a las ${fHora(e.entregado_en)}` : `En camino · salió ${fHora(e.salio_en)}`}${viejo(e) ? ' · ' + e.paquetes.length + ' paquetes' : ''}</span></span><span class="tbtn primary" style="margin-left:auto;display:inline-flex;align-items:center">${viejo(e) ? 'Escanear' : 'Recibir'}</span></button>`).join('') || `<div class="note" style="font-size:17px">No hay envíos en camino para esta sucursal. Cuando salga uno de bodega, aparecerá aquí.</div>`}`;
 }
@@ -1289,7 +1287,7 @@ function tQr() {
   return `<button class="back" data-act="tview" data-v="recibir">← Envíos</button><h1>Escanee el QR del envío</h1>
   <div class="scan-grid"><div class="stack"><div class="cam" id="cam"><div class="frame"><div class="laser"></div></div><div class="cap" id="camcap">Iniciando cámara…</div></div></div>
    <div class="stack"><div id="scanmsg">${S.t.qrMsg ? `<div class="flash ${S.t.qrMsg.k}">${S.t.qrMsg.t}</div>` : ''}</div>
-    <p class="muted" style="font-size:16px;margin:0">Apunte la cámara al código QR que le muestra el repartidor. Si no lo lee, escriba el código del envío:</p>
+    
     <div class="row"><input id="qrcode" class="mono" placeholder="ENV-0123" style="flex:1;min-width:0;height:52px;font-size:18px;text-transform:uppercase" autocomplete="off"><button class="tbtn primary" data-act="qrManual">Abrir</button></div></div></div>`;
 }
 function rcProgreso() {
@@ -1321,7 +1319,7 @@ function tRc() {
   const listos = rc.pids.filter(pid => rc.cnt[pid] !== undefined && rc.cnt[pid] !== '').length;
   return `<button class="back" data-act="tview" data-v="recibir">← Envíos</button>
   <div class="row" style="justify-content:space-between"><h1>Recibiendo ${h(rc.codigo)}</h1><b id="rcprog" style="font-size:20px">${listos} de ${rc.pids.length}</b></div>
-  <p class="muted" style="font-size:16px;margin:0">Cuente cuántas unidades llegaron de cada producto y escríbalo. Si no llegó, toque <b>No llegó</b>.</p>
+  
   <div class="rc-list">${rc.pids.map(pid => { const p = tProd(pid); return `<div class="rc-row"><span class="thumb c-${p.categoria_id}">${h(initials(p.nombre))}</span><span class="nm">${h(p.nombre)}</span><button class="tbtn ghost rc-cero" data-act="rcCero" data-v="${pid}">No llegó</button><input class="rc-in" data-rc="${pid}" inputmode="numeric" value="${h(rc.cnt[pid] ?? '')}" placeholder="?" aria-label="Unidades de ${h(p.nombre)} que llegaron"></div>`; }).join('') || '<div class="note">Este envío no tiene productos.</div>'}</div>
   <div class="sticky-foot"><span class="muted" id="rcfalta">${listos < rc.pids.length ? 'Faltan ' + (rc.pids.length - listos) + ' por contar' : 'Todo contado'}</span><button class="tbtn primary" data-act="rcAprobar" id="rcbtn" style="margin-left:auto" ${listos < rc.pids.length ? 'disabled' : ''}>Aprobar con mi PIN</button></div>`;
 }
@@ -1331,7 +1329,7 @@ function tScan() {
     return `<button class="back" data-act="scanBack">← Seguir escaneando</button><h1>Confirmar recepción</h1>
     <div class="flash ${miss ? 'bad' : 'ok'}" style="font-size:20px">${miss ? `Faltan ${miss} paquete(s) por escanear. Se reportarán a oficina central como no recibidos.` : `Escaneó los ${e.paquetes.length} paquetes del envío.`}</div>
     ${sc.damaged.length ? `<div class="flash warn">${sc.damaged.length} paquete(s) marcados como dañados.</div>` : ''}
-    <p class="muted" style="font-size:16px;margin:0">Al aprobar, su nombre queda registrado como quien recibió este envío.</p>
+    
     <div class="row"><button class="tbtn primary" data-act="approveRec">Aprobar con mi PIN</button><button class="tbtn ghost" data-act="scanBack">Volver</button></div>`; }
   return `<button class="back" data-act="tview" data-v="recibir">← Envíos</button>
   <div class="row" style="justify-content:space-between"><h1>Recibiendo ${e.codigo}</h1><div style="text-align:right"><div class="counter num" id="scancount">${sc.scanned.length}<span class="muted" style="font-size:26px"> / ${e.paquetes.length}</span></div><span class="muted">paquetes escaneados</span></div></div>
@@ -1410,7 +1408,7 @@ function tCierre() {
   const top = `<button class="back" data-act="tview" data-v="home">← Inicio</button><h1>${cd.correccion ? 'Corregir cierre del día' : 'Cierre del día'}</h1>${corr}${pasosBar(cd)}`;
 
   if (cd.paso === 1) return top + `
-   <p class="muted" style="font-size:16px;margin:0">Tome foto de la cinta y lo vendido se llena solo. Si no tiene la cinta, siga al paso 2 y anote lo vendido a mano.</p>
+   
    ${cintaBox(cd)}
    <div class="field"><label for="cinta">Total de la cinta ($)</label><input id="cinta" data-key="t.cd.cinta" inputmode="decimal" value="${h(cd.cinta)}" placeholder="0.00" style="height:56px;font-size:22px;width:200px;max-width:100%"></div>
    <div class="sticky-foot"><span class="muted">${cd.lectura ? 'Cinta leída.' : 'La foto es opcional.'}</span><button class="tbtn primary" data-act="cdPaso" data-v="2" style="margin-left:auto">Seguir: lo vendido →</button></div>`;
@@ -1421,7 +1419,6 @@ function tCierre() {
     const lista = cd.buscar ? prods.filter(p => norm(p.nombre).includes(norm(cd.buscar))) : prods;
     const grupos = S.cats.map(c => ({ c, ps: lista.filter(p => p.categoria_id === c.id) })).filter(g => g.ps.length);
     return top + `
-     <p class="muted" style="font-size:16px;margin:0">${cd.lectura ? 'Se llenó con la cinta. Revise y corrija si algo no cuadra.' : 'Anote cuántas unidades vendió de cada producto. Lo que no vendió se queda en 0.'}</p>
      <div class="vt-bar"><input id="cdbuscar" data-buscar="cd" value="${h(cd.buscar)}" placeholder="Buscar producto…" autocomplete="off" aria-label="Buscar producto"><span class="vt-sum" id="vtsum">${resumenVenta(prods)}</span></div>
      ${!prods.length ? '<div class="note" style="font-size:15px">Todavía no hay productos en esta sucursal: aparecen cuando recibe su primer envío. Si vendió algo, agréguelo abajo.</div>' : ''}
      ${grupos.map(g => `<section class="vt-grupo"><span class="eyebrow">${h(g.c.nombre)}</span><div class="vt-lista">${g.ps.map(p => filaVenta(cd, p)).join('')}</div></section>`).join('') || (cd.buscar ? '<div class="note">No hay productos con ese nombre.</div>' : '')}
@@ -1436,7 +1433,6 @@ function tCierre() {
    ${!cd.cinta ? `<div class="flash warn">No anotó el total de la cinta. <button class="linkbtn" data-act="cdPaso" data-v="1">Agregarlo</button></div>` : ''}
    ${!filas.length ? '<div class="flash warn">No anotó ventas. Si de verdad no vendió nada hoy, puede cerrar así.</div>' : ''}
    ${filas.length ? `<div class="vt-lista vt-rev"><div class="vt-rev-h"><b>Lo que va a enviar</b><span class="muted small">Toque un producto para cambiarlo</span></div>${filas.map(p => `<button class="vt-li" data-act="cdIr" data-v="${p.id}"><span>${h(p.nombre)}</span><b>${vendido(cd, p.id)}</b></button>`).join('')}</div>` : ''}
-   <p class="muted" style="font-size:15px;margin:0">${cd.correccion ? 'La corrección queda registrada con su nombre.' : 'Después de cerrar tiene 15 minutos para corregir si se equivocó. Luego solo oficina central puede corregirlo.'}</p>
    <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="2">← Lo vendido</button><button class="tbtn primary" data-act="approveCd" style="margin-left:auto">${cd.correccion ? 'Guardar con mi PIN' : 'Cerrar el día con mi PIN'}</button></div>`;
 }
 function tHecho() {
@@ -1451,7 +1447,7 @@ const PILL_MER = { pendiente: '<span class="pill warn">Por aprobar</span>', apro
 function nuevaMerma() { return { pid: null, cant: 1, motivo: '', nota: '', buscar: '', client: uuid(), err: '' }; }
 function tMerma() {
   const m = S.t.mer; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
-  const top = `<button class="back" data-act="tview" data-v="home">← Inicio</button><div><h1>Reportar merma</h1><p class="muted" style="font-size:16px;margin:6px 0 0">Producto vencido, dañado o regalado. Oficina central la revisa: solo si la aprueba se descuenta.</p></div>`;
+  const top = `<button class="back" data-act="tview" data-v="home">← Inicio</button><div><h1>Reportar merma</h1></div>`;
   const recientes = [...S.t.queue.filter(x => x.tipo === 'mer').map(x => ({ ...x.local, estado: 'sin_enviar' })), ...(S.t.mermas || [])];
   const hist = recientes.length ? `<section class="mer-hist"><h3>Reportadas estos días</h3>${recientes.map(r => `<div class="mer-li"><div><b>${r.cantidad} × ${h(tProd(r.producto_id).nombre)}</b><span class="muted small">${MOT_MERMA[r.motivo] || ''} · ${h(r.reportado_por)} · ${fCuando(r.reportado_en)}</span>${r.estado === 'rechazada' && r.nota_revision ? `<span class="small" style="color:var(--terra)">Rechazada: ${h(r.nota_revision)}</span>` : ''}</div>${PILL_MER[r.estado] || ''}</div>`).join('')}</section>` : '';
   if (!m.pid) {
@@ -1567,13 +1563,12 @@ function detalleCierreHTML(det) {
      <div class="kpis det-kpis"><div class="kpi"><span class="muted">Vendió</span><b class="num">${t.vend}</b><span class="muted">unidades</span></div><div class="kpi"><span class="muted">Entró</span><b class="num">${t.entro}</b><span class="muted">unidades recibidas</span></div><div class="kpi"><span class="muted">Queda (calculado)</span><b class="num">${t.queda}</b><span class="muted">unidades${own ? ' · ' + money(t.valor) : ''}</span></div></div>
      <input id="detbuscar" data-buscar="cdet" placeholder="Buscar producto…" autocomplete="off">
      <div class="tbl-wrap" style="max-height:42vh;overflow:auto" id="det-tabla">${detalleFilas(rows, '')}</div>
-     <p class="muted small" style="margin:0">La sucursal no cuenta lo que queda: se calcula con lo que tenía + lo que entró − lo vendido − las mermas aprobadas.</p></div>`;
+     </div>`;
   }
   const conDatos = det.filter(r => r.tenia || r.entro || r.vendio || r.contado);
   const t = { vend: sum(conDatos.map(r => r.vendio)), quedan: sum(conDatos.map(r => r.contado)), valor: sum(conDatos.map(r => r.contado * c$(r.producto_id))), fu: 0, su: 0, fv: 0, sv: 0 };
   conDatos.forEach(r => { if (r.esperado == null) return; const d = r.contado - r.esperado; if (d < 0) { t.fu += d; t.fv += d * c$(r.producto_id); } else if (d > 0) { t.su += d; t.sv += d * c$(r.producto_id); } });
   return `<div class="stack" style="gap:10px">
-   ${primero ? '<div class="flash warn small"><b>Inventario inicial:</b> es el primer cierre de esta sucursal, así que todavía no hay con qué comparar. Desde el próximo cierre se ven las diferencias.</div>' : ''}
    <div class="kpis det-kpis"><div class="kpi"><span class="muted">Vendió</span><b class="num">${t.vend}</b><span class="muted">unidades</span></div><div class="kpi"><span class="muted">Quedó</span><b class="num">${t.quedan}</b><span class="muted">unidades${own ? ' · ' + money(t.valor) : ''}</span></div>
     ${primero ? '' : `<div class="kpi ${t.fu < 0 ? 'bad' : ''}"><span class="muted">Faltante</span><b class="num">${t.fu}</b><span class="muted">${own ? money(t.fv) : 'unidades'}</span></div><div class="kpi"><span class="muted">Sobrante</span><b class="num" style="color:var(--olive)">+${t.su}</b><span class="muted">${own ? moneyS(t.sv) : 'unidades'}</span></div>`}</div>
    <input id="detbuscar" data-buscar="cdet" placeholder="Buscar producto…" autocomplete="off">
@@ -1959,7 +1954,7 @@ document.addEventListener('click', async ev => {
         S.mer.pend = S.mer.pend.filter(x => x.id !== m.id); S.merPend = S.mer.pend.length; S.mer.hist = null; await cargarOficina(); return; }
       case 'merRechazar': { const m = S.mer.pend.find(x => x.id === +v); if (!m) return;
         S.modal = { tipo: 'info', titulo: 'Rechazar merma', html: `<p class="muted" style="margin:0">${h(sucNombre(m.sucursal_id))} · ${m.cantidad} × ${h(S.P[m.producto_id]?.nombre || '')} · ${MOT_MERMA[m.motivo] || ''}</p><blockquote class="mer-nota">${h(m.nota)}</blockquote>
-          <div class="field"><label for="rechnota">¿Por qué la rechaza? (obligatorio)</label><input id="rechnota" placeholder="Ej. No hay foto ni aviso a la encargada"></div><p class="muted small" style="margin:0">Si la rechaza, no se descuenta: ese producto sigue contando como que la sucursal lo tiene.</p><div id="recherr"></div>
+          <div class="field"><label for="rechnota">¿Por qué la rechaza? (obligatorio)</label><input id="rechnota" placeholder="Ej. No hay foto ni aviso a la encargada"></div><div id="recherr"></div>
           <div class="row" style="justify-content:flex-end"><button class="btn danger" data-act="merRechOk" data-v="${m.id}">Rechazar merma</button></div>` }; renderModal(); setTimeout(() => $('rechnota')?.focus(), 50); return; }
       case 'merRechOk': { const nota = ($('rechnota')?.value || '').trim(); if (!nota) { $('recherr').innerHTML = '<div class="err">Escriba por qué la rechaza.</div>'; return; }
         await rpc('revisar_merma', { p_id: +v, p_aprobar: false, p_nota: nota }); S.modal = null; renderModal(); toast('Merma rechazada.');
