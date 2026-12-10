@@ -577,7 +577,17 @@ function vEnvios() {
     return `<tr><td class="mono"><button class="linkbtn" data-act="irEnvios" data-v="${e.fecha}">${e.codigo}</button></td><td>${fFecha(e.fecha)}</td><td><b>${h(sucNombre(e.sucursal_id))}</b></td><td>${e.salio_en ? fCuando(e.salio_en) + '<br><span class="muted small">' + h(e.salio_por || '') + '</span>' : '<span class="muted">—</span>'}</td><td class="r">${it.length}${dif ? ` <span class="neg">(${dif} no cuadra)</span>` : ''}</td><td>${ST[e.estado] || h(e.estado)}</td><td>${e.recibido_por ? h(e.recibido_por) + '<br><span class="muted small">' + fCuando(e.recibido_en) + '</span>' : '<span class="muted">—</span>'}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">Sin envíos.</td></tr>'}
   </tbody></table></div></section>`;
 }
-const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+const QR_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
+// Dibuja el QR en un canvas con módulos de tamaño entero y margen blanco (necesario para que las cámaras lo lean)
+function qrCanvas(texto, px = 260) {
+  const q = window.qrcode(0, 'M'); q.addData(texto); q.make();
+  const n = q.getModuleCount(), Q = 4, m = Math.max(4, Math.floor(px / (n + 2 * Q))), W = (n + 2 * Q) * m;
+  const c = document.createElement('canvas'); c.width = c.height = W; const x = c.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, W); x.fillStyle = '#000000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect((k + Q) * m, (r + Q) * m, m, m);
+  c.style.width = c.style.height = px + 'px'; c.style.imageRendering = 'pixelated';
+  return c;
+}
 const ICON_WA = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>';
 // Imagen del QR (con código y sucursal) para mandarla al repartidor por WhatsApp. No lleva cantidades.
 async function compartirQR(id) {
@@ -608,7 +618,7 @@ async function mostrarQR(id) {
     <p class="muted small" style="margin:0">El repartidor lo muestra en su celular al llegar. En la tablet: <b>Recibir envío → Escanear QR</b>. Si la cámara no lee, que escriban el código.</p></div>` };
   renderModal();
   try { await cargarScript(QR_LIB); const box = $('qrimg'); if (!box) return; box.innerHTML = '';
-    new window.QRCode(box, { text: e.codigo, width: 260, height: 260, colorDark: '#000000', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M }); }
+    box.appendChild(qrCanvas(e.codigo, 260)); }
   catch { const box = $('qrimg'); if (box) box.innerHTML = '<span class="err">No se pudo generar el QR (sin internet). La sucursal puede escribir el código.</span>'; }
 }
 
