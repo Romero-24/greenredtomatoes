@@ -75,6 +75,8 @@ const NAV = {
   ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['invsuc', 'Inventario sucursales'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['equipo', 'Equipo']]]],
   operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]]],
 };
+// Menú según el enfoque (si no está aquí, usa el del rol)
+const NAV_ENFOQUE = { distribucion: [['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos']]], ['Catálogo', [['productos', 'Productos'], ['proveedores', 'Proveedores']]]] };
 const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'armado', supervision: 'supervision' };
 const ST = {
   armado: '<span class="pill neutral">Armado, en bodega</span>',
@@ -932,24 +934,24 @@ function vProveedores() {
   </tbody></table></div></section>`;
 }
 function vProductos() {
-  const f = S.pf; const sin = S.prods.filter(p => p.activo && S.costos[p.id] == null).length;
+  const own = isOwner(); const f = S.pf; const sin = own ? S.prods.filter(p => p.activo && S.costos[p.id] == null).length : 0;
   const list = S.prods.filter(p => (f === 'todos' || (f === 'sincosto' ? S.costos[p.id] == null : p.categoria_id === f)) && (!S.pbuscar || norm(p.nombre).includes(norm(S.pbuscar))));
   const catN = id => S.cats.find(c => c.id === id)?.nombre || id;
   const rows = list.map(p => { const lg = S.costLog[p.id]; return `<tr class="${p.activo ? '' : 'off'}"><td>${prodCell(p, h(catN(p.categoria_id)))}</td>
-   <td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : (+S.costos[p.id]).toFixed(2)}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>
+   ${own ? `<td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : (+S.costos[p.id]).toFixed(2)}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>` : ''}
    <td class="r"><input class="pack-in" data-prod="${p.id}" data-field="pack" inputmode="numeric" value="${p.por_paquete}" aria-label="Unidades por paquete"> <span class="muted small">u</span></td>
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
    <td class="r"><button class="toggle" data-act="pact" data-v="${p.id}" aria-pressed="${p.activo}"><i></i>${p.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`; }).join('');
   return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.') + volverBanner('el producto nuevo abajo, en "Agregar producto"') + `
   ${sin ? `<div class="banner"><span><b>${sin} productos sin costo.</b> No suman en dinero en el cierre semanal hasta que se les ponga precio.</span><button class="btn" data-act="pf" data-v="sincosto">Ver cuáles</button></div>` : ''}
-  <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button></div>
+  <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}${own ? `<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button>` : ''}</div>
   <div class="row"><input id="pbuscar" data-buscar="prod" value="${h(S.pbuscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
-  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Costo</th><th class="r">Por paquete</th><th class="r">En bodega</th><th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
+  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th><th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
   <section class="panel stack"><h2>Agregar producto</h2>
    <div class="row" style="align-items:flex-end;gap:14px">
     <div class="field" style="flex:2;min-width:200px"><label for="npn">Nombre</label><input id="npn" data-key="np.name" value="${h(S.np.name)}" placeholder="Ej. Jugo de naranja"></div>
     <div class="field" style="flex:1;min-width:160px"><label for="npc">Categoría</label><select id="npc" data-key="np.cat">${S.cats.map(c => `<option value="${c.id}"${S.np.cat === c.id ? ' selected' : ''}>${h(c.nombre)}</option>`).join('')}</select></div>
-    <div class="field" style="width:120px"><label for="npco">Costo ($)</label><input id="npco" data-key="np.cost" inputmode="decimal" value="${h(S.np.cost)}" placeholder="0.00"></div>
+    ${own ? `<div class="field" style="width:120px"><label for="npco">Costo ($)</label><input id="npco" data-key="np.cost" inputmode="decimal" value="${h(S.np.cost)}" placeholder="0.00"></div>` : ''}
     <div class="field" style="width:120px"><label for="npp">Por paquete</label><input id="npp" data-key="np.pack" inputmode="numeric" value="${h(S.np.pack)}" placeholder="${S.cats.find(c => c.id === S.np.cat)?.paquete_default || 10}"></div>
     <button class="btn primary" data-act="padd">Agregar</button>
    </div></section>`;
@@ -1198,7 +1200,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 
 function office() {
   const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
-  const groups = NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
+  const groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0 };
   const label = groups.flatMap(g => g[1]).find(x => x[0] === S.view)?.[1] || ''; const grp = groups.find(g => g[1].some(x => x[0] === S.view))?.[0] || '';
