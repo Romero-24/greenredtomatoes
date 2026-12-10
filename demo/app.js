@@ -1,6 +1,8 @@
 // Green & Red Tomatoes · Operación — app conectada a Supabase
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+import * as CFG from './config.js';
+const { SUPABASE_URL, SUPABASE_KEY } = CFG;
+const DEMO = !!CFG.DEMO;   // solo la demo pública muestra la etiqueta "Demo"
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, storageKey: 'grt-auth', autoRefreshToken: true } });
 
@@ -982,7 +984,7 @@ function office() {
    <nav aria-label="Secciones">${groups.map(([g, items]) => `<span class="grp">${g}</span>${items.map(([k, l]) => `<button data-act="view" data-v="${k}" aria-current="${S.view === k}">${ICON[k]}<span>${l}</span>${counts[k] ? `<span class="count">${counts[k]}</span>` : ''}</button>`).join('')}`).join('')}</nav>
    <div class="me-box"><span class="avatar">${h(initials(S.perfil.nombre) || 'U')}</span><span class="who2"><b>${h(S.perfil.nombre)}</b><span>${S.perfil.rol === 'duena' ? 'Dueña · ve todo' : 'Operaciones · ' + h(S.perfil.enfoque || '')}</span></span><button class="icon-btn" data-act="logout" title="Cambiar usuario" aria-label="Cambiar usuario">${ICON.salir}</button></div>
   </aside>
-  <div class="content"><header class="bar"><span class="crumb">${grp} / <b>${label}</b></span><span class="right"><span>${fechaLarga()}</span><span class="proto">Demo</span></span></header>
+  <div class="content"><header class="bar"><span class="crumb">${grp} / <b>${label}</b></span><span class="right"><span>${fechaLarga()}</span>${DEMO ? '<span class="proto">Demo</span>' : ''}</span></header>
   <main class="main">${vacio ? '<div class="note">Cargando datos…</div>' : views[S.view]()}</main></div></div>`;
 }
 
@@ -998,7 +1000,7 @@ function vLogin() {
    <button type="submit" class="btn primary auth-btn" ${L.busy ? 'disabled' : ''}>${L.busy ? 'Entrando…' : 'Entrar'}</button>
    <p class="auth-note">Las tablets de sucursal entran con su propio usuario y se quedan con la sesión abierta. Si olvidó su contraseña, pídala a la dueña.</p>
   </form>
-  <p class="hint">Demo con datos simulados · Usuarios y contraseñas en Supabase → Table Editor → demo_accesos</p></div>`;
+  ${DEMO ? '<p class="hint">Demo con datos simulados · Usuarios y contraseñas en Supabase → Table Editor → demo_accesos</p>' : ''}</div>`;
 }
 const pinPad = (act, len, filled, label, busy) => `<span class="field"><label>${label}</label></span><div class="dots">${Array.from({ length: len }, (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`).join('')}</div>
  <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `<button data-act="${act}" data-v="${d}" ${busy ? 'disabled' : ''}>${d}</button>`).join('')}<span></span><button data-act="${act}" data-v="0" ${busy ? 'disabled' : ''}>0</button><button data-act="${act}Del" style="font-size:14px">Borrar</button></div>${busy ? '<span class="muted">Verificando…</span>' : ''}`;
@@ -1284,7 +1286,7 @@ async function leerCinta() {
 
 function tablet() {
   const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis };
-  return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span><span class="proto">Demo</span><div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
+  return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span>${DEMO ? '<span class="proto">Demo</span>' : ''}<div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
   <div class="tab-stage"><div class="device"><div class="t-top"><span class="who">${h(sucNombre(S.perfil?.sucursal_id) || S.perfil?.nombre)}</span><span class="sub">Tablet de sucursal</span><span class="net ${S.t.online ? '' : 'off'}" id="net"></span></div>
   <div class="t-body">${views[S.t.view]()}</div></div>
   <p class="hint">Si se va el internet, la tablet sigue funcionando: guarda las recepciones y el cierre, y los envía sola cuando vuelve la señal. La sucursal nunca ve cuánto inventario debería tener.</p></div>`;
@@ -1789,6 +1791,11 @@ async function revisarVersion() {
   } catch { }
 }
 setInterval(revisarVersion, 5 * 60000);
+// Para abrir la app sin internet (tablets). Solo en https o localhost.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const regSW = () => navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if (document.readyState === 'complete') regSW(); else window.addEventListener('load', regSW);
+}
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') revisarVersion(); });
 setTimeout(revisarVersion, 15000);
 document.addEventListener('visibilitychange', () => {
