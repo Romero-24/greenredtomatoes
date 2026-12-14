@@ -1593,9 +1593,9 @@ function vLogin() {
    <div class="field"><label for="lpass">Contraseña</label><div class="pass-wrap"><input id="lpass" name="password" type="password" autocomplete="current-password" ${L.busy ? 'disabled' : ''}><button type="button" class="pass-eye" data-act="lshow" aria-label="Mostrar u ocultar contraseña">Ver</button></div></div>
    ${L.err ? `<div class="err" role="alert">${h(L.err)}</div>` : ''}
    <button type="submit" class="btn primary auth-btn" ${L.busy ? 'disabled' : ''}>${L.busy ? 'Entrando…' : 'Entrar'}</button>
-   <p class="auth-note">Las tablets de sucursal entran con su propio usuario y se quedan con la sesión abierta. Si olvidó su contraseña, pídala a la dueña.</p>
+   ${DEMO ? '' : '<p class="auth-note">Las tablets de sucursal entran con su propio usuario y se quedan con la sesión abierta. Si olvidó su contraseña, pídala a la dueña.</p>'}
   </form>
-  ${DEMO ? '<p class="hint">Demo con datos simulados · Usuarios y contraseñas en Supabase → Table Editor → demo_accesos</p>' : ''}</div>`;
+  </div>`;
 }
 const pinPad = (act, len, filled, label, busy) => `<span class="field"><label>${label}</label></span><div class="dots">${Array.from({ length: len }, (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`).join('')}</div>
  <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => `<button data-act="${act}" data-v="${d}" ${busy ? 'disabled' : ''}>${d}</button>`).join('')}<span></span><button data-act="${act}" data-v="0" ${busy ? 'disabled' : ''}>0</button><button data-act="${act}Del" style="font-size:14px">Borrar</button></div>${busy ? '<span class="muted">Verificando…</span>' : ''}`;
