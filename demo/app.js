@@ -1545,7 +1545,7 @@ async function dibujarMetricas() {
 
 /* ---------- Equipo: empleados de sucursal, códigos y PIN ---------- */
 function vEquipo() {
-  const perfil = { duena: 'Dueña · ve todo', operaciones: 'Operaciones', sucursal: 'Tablet' };
+  const perfil = { duena: 'Acceso total', operaciones: 'Operaciones', sucursal: 'Tablet' };
   const ofi = S.perfiles.filter(p => p.rol !== 'sucursal').map(p => `<tr><td><b>${h(p.nombre)}</b></td><td>${perfil[p.rol]}${p.enfoque ? ' · ' + h(p.enfoque) : ''}</td><td class="small">${p.rol === 'duena' ? 'Todo: resumen, costos, cierre semanal, asistencia, productos y equipo.' : 'Ingresos, paquetes, distribución, envíos y supervisión. No ve costos ni dinero.'}</td></tr>`).join('');
   const emp = S.suc.map(s => { const ps = S.personal.filter(p => p.sucursal_id === s.id); return `<tr class="cat-row"><td colspan="5">${h(s.nombre)}</td></tr>` + (ps.map(p => `<tr class="${p.activo ? '' : 'off'}"><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td class="mono" style="font-size:16px">${p.codigo || '—'}</td><td class="small muted">PIN de firma guardado cifrado</td>
     <td class="r" style="white-space:nowrap"><button class="btn" data-act="empCodigo" data-v="${p.id}">Nuevo código</button> <button class="btn" data-act="empPin" data-v="${p.id}">Nuevo PIN</button> <button class="btn ${p.activo ? 'danger' : ''}" data-act="empActivo" data-v="${p.id}">${p.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin empleados.</td></tr>'); }).join('');
@@ -1574,7 +1574,7 @@ function office() {
   return `<div class="shell">
   <aside class="side"><span class="brand">${LOGO}</span>
    <nav aria-label="Secciones">${groups.map(([g, items]) => `<span class="grp">${g}</span>${items.map(([k, l]) => `<button data-act="view" data-v="${k}" aria-current="${S.view === k}">${ICON[k]}<span>${l}</span>${counts[k] ? `<span class="count">${counts[k]}</span>` : ''}</button>`).join('')}`).join('')}</nav>
-   <div class="me-box"><span class="avatar">${h(initials(S.perfil.nombre) || 'U')}</span><span class="who2"><b>${h(S.perfil.nombre)}</b><span>${S.perfil.rol === 'duena' ? 'Dueña · ve todo' : 'Operaciones · ' + h(S.perfil.enfoque || '')}</span></span><button class="icon-btn" data-act="logout" title="Cambiar usuario" aria-label="Cambiar usuario">${ICON.salir}</button></div>
+   <div class="me-box"><span class="avatar">${h(initials(S.perfil.nombre) || 'U')}</span><span class="who2"><b>${h(S.perfil.nombre)}</b><span>${S.perfil.rol === 'duena' ? 'Acceso total' : 'Operaciones · ' + h(S.perfil.enfoque || '')}</span></span><button class="icon-btn" data-act="logout" title="Cambiar usuario" aria-label="Cambiar usuario">${ICON.salir}</button></div>
   </aside>
   <div class="content"><header class="bar"><span class="crumb">${grp} / <b>${label}</b></span><span class="right"><span>${fechaLarga()}</span>${DEMO ? '<span class="proto">Demo</span>' : ''}</span></header>
   <main class="main">${vacio ? CARGA('Cargando datos…') : views[S.view]()}</main></div></div>`;
