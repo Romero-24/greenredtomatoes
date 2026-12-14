@@ -128,8 +128,11 @@ async function entrar(userId) {
   let perfil = null;
   try {
     const { data, error } = await sb.from('perfiles').select('nombre,rol,enfoque,sucursal_id').eq('user_id', userId).single();
-    if (error) throw error; perfil = data; store.set('perfil', perfil);
-  } catch (e) { perfil = store.get('perfil', null); if (!perfil) { S.mode = 'login'; S.login.err = 'No se pudo cargar el usuario: ' + errMsg(e); return render(); } }
+    if (error) throw error; if (!data) throw new Error('Este usuario no tiene perfil. Pida a la dueña que lo configure.'); perfil = data; store.set('perfil', { ...perfil, uid: userId });
+  } catch (e) {
+    // Sin internet se usa el perfil guardado, pero solo si es del mismo usuario
+    const g = store.get('perfil', null); perfil = esRed(e) && g && (g.uid === userId || !g.uid) ? g : null;
+    if (!perfil) { if (!esRed(e)) await sb.auth.signOut(); S.mode = 'login'; S.login.err = /0 rows|multiple \(or no\) rows|PGRST116/i.test(errMsg(e)) ? 'Este usuario no tiene perfil. Pida a la dueña que lo configure.' : 'No se pudo cargar el usuario: ' + errMsg(e); return render(); } }
   S.perfil = perfil;
   if (perfil.rol === 'sucursal') { S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
   S.mode = 'office'; S.view = perfil.rol === 'duena' ? 'resumen' : (VIEW_INICIAL[perfil.enfoque] || 'ingreso');
@@ -137,7 +140,7 @@ async function entrar(userId) {
   render(); await cargarOficina(); suscribir();
   if (envioPendiente) { envioPendiente = null; toast('Ese QR es para recibir el envío en la tablet de la sucursal.'); }
 }
-async function salir() { pararCam(); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
+async function salir() { pararCam(); store.set('perfil', null); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
 
 // Usuario: solo el nombre (ej. "rebeca", "tablet.merliot"); se completa con el dominio de config.js. Los correos no tienen que existir.
 const aCorreo = u => { u = u.trim().toLowerCase(); return u.includes('@') ? u : u + '@' + (CFG.DOMINIO || 'example.com'); };
