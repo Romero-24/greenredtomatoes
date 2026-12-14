@@ -65,15 +65,16 @@ const ICON = {
   box: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
   metricas: NI('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
   compras: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
+  facturas: NI('<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>'),
   armado: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="m8.5 15.5 2 2 4-4"/>'),
   proveedores: NI('<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>'),
   qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
 const NAV = {
-  duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega']]],
+  duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas']]],
   ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]],
   ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['invsuc', 'Inventario sucursales'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['equipo', 'Equipo']]]],
-  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]]],
+  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]]],
 };
 // Menú según el enfoque (si no está aquí, usa el del rol)
 const NAV_ENFOQUE = { distribucion: [['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos']]], ['Catálogo', [['productos', 'Productos'], ['proveedores', 'Proveedores']]]] };
@@ -185,12 +186,14 @@ async function cargarOficina() {
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
-    const [pedsF, exis, compras, merP] = await Promise.all([
+    const [pedsF, exis, compras, merP, facts] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(sb.rpc('existencias')),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
       opc(sb.from('mermas').select('id').eq('estado', 'pendiente')),
+      opc(sb.from('facturas').select('*, proveedores(nombre)').order('id', { ascending: false }).limit(400)),
     ]);
+    S.facturas = facts || []; S.facturasOk = !!facts;
     S.merPend = (merP || []).length;
     S.pedidos = {}; S.recetas = {}; S.listos = {}; S.pedCargados = {};
     pedsF.forEach((r, i) => { if (r) guardarPedidosLeidos(fechas[i], r); });
@@ -510,10 +513,202 @@ function vIngreso() {
    <div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Sueltas en bodega</th>${comp ? '<th class="r">Pedido</th><th class="r">Ya llegó</th>' : ''}<th class="r">Unidades que llegaron</th></tr></thead><tbody>
    ${list.map(p => `<tr><td>${prodCell(p, isOwner() ? (S.costos[p.id] == null ? '<span style="color:var(--mustard)">Sin costo registrado</span>' : 'Costo ' + money(S.costos[p.id])) : '')}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>${comp ? `<td class="r num">${pedido[p.id] ?? '<span class="muted">—</span>'}</td><td class="r num muted">${rec[p.id] || 0}</td>` : ''}<td class="r">${stepper('ing.qty.' + p.id, S.ing.qty[p.id])}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin productos.</td></tr>'}
    </tbody></table></div>
-   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="ingtot">${cnt} productos · ${tot} unidades</span><button class="btn primary" data-act="closeIng" ${tot ? '' : 'disabled'} id="ingbtn">Cerrar ingreso</button></div>
+   ${pideFactura() ? facBox() : ''}
+   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="ingtot">${cnt} productos · ${tot} unidades</span>${ingBoton()}</div>
   </section>
-  <section class="panel"><div class="panel-h"><h2>Últimos ingresos</h2></div><div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th class="r">Productos</th><th class="r">Unidades</th><th>Cerrado por</th></tr></thead><tbody>
-  ${S.ingresos.map(i => `<tr><td>${fCuando(i.cerrado_en)}</td><td>${h(i.proveedores?.nombre)}${i.compra_id ? ` <span class="muted small">· ${h(S.compras.find(c => c.id === i.compra_id)?.codigo || 'pedido')}</span>` : ''}</td><td class="r">${i.ingreso_items.length}</td><td class="r">${sum(i.ingreso_items.map(x => x.unidades)).toLocaleString('es')}</td><td>${h(i.cerrado_por)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  <section class="panel"><div class="panel-h"><h2>Últimos ingresos</h2></div><div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th class="r">Productos</th><th class="r">Unidades</th><th>Cerrado por</th>${S.facturasOk ? '<th class="r">Factura</th>' : ''}</tr></thead><tbody>
+  ${S.ingresos.map(i => `<tr><td>${fCuando(i.cerrado_en)}</td><td>${h(i.proveedores?.nombre)}${i.compra_id ? ` <span class="muted small">· ${h(S.compras.find(c => c.id === i.compra_id)?.codigo || 'pedido')}</span>` : ''}</td><td class="r">${i.ingreso_items.length}</td><td class="r">${sum(i.ingreso_items.map(x => x.unidades)).toLocaleString('es')}</td><td>${h(i.cerrado_por)}</td>${S.facturasOk ? `<td class="r">${facDeIngreso(i.id)}</td>` : ''}</tr>`).join('')}</tbody></table></div></section>`;
+}
+
+/* ---------- facturas de compra ---------- */
+const FORMA = { credito: 'Crédito', efectivo: 'Efectivo', transferencia: 'Transferencia' };
+const PAGO_PILL = { por_pagar: '<span class="pill warn">Por pagar</span>', vencida: '<span class="pill bad">Vencida</span>', por_confirmar: '<span class="pill warn">Por confirmar</span>',
+  pagada: '<span class="pill ok">Pagada</span>', anulada: '<span class="pill neutral">Anulada</span>' };
+const VALID_PILL = { pendiente: '<span class="pill warn">Por aprobar</span>', aprobada: '<span class="pill ok">Aprobada</span>', rechazada: '<span class="pill bad">Rechazada</span>' };
+const facVencida = f => f.estado_pago === 'por_pagar' && f.vence && f.vence < hoy();
+const facEstado = f => facVencida(f) ? 'vencida' : f.estado_pago;
+const numFac = v => +String(v ?? "").replace(",", ".");
+const facVacia = () => ({ fotos: [], subiendo: 0, leyendo: false, err: '', lectura: null, numero: '', fecha: hoy(), total: '', forma: '', vence: addDays(hoy(), 30), ref: '' });
+function ingProv() { const comp = S.compras.find(c => c.id === +S.ing.compra); return comp ? comp.proveedor_id : +S.ing.prov; }
+const pideFactura = () => S.facturasOk && norm(S.provs.find(p => p.id === ingProv())?.nombre || '') !== norm('Cocina central');
+function facFalta() {
+  const F = (S.ing.fac ||= facVacia());
+  if (!F.fotos.length) return 'Falta la foto de la factura';
+  if (F.subiendo) return 'Subiendo foto…';
+  if (!(numFac(F.total) > 0)) return 'Falta el total de la factura';
+  if (!F.forma) return 'Falta la forma de pago';
+  if (F.forma === 'credito' && !F.vence) return 'Falta cuándo vence';
+  return '';
+}
+function ingBoton() {
+  const tot = sum(Object.values(S.ing.qty)); const falta = tot && pideFactura() ? facFalta() : '';
+  return `<button class="btn primary" data-act="closeIng" ${tot && !falta ? '' : 'disabled'} id="ingbtn">${falta || 'Cerrar ingreso'}</button>`;
+}
+function facDifs() {
+  const F = S.ing.fac, L = F.lectura; if (!L) return [];
+  const out = []; const prov = ingProv();
+  if (L.proveedor_id != null && L.proveedor_id !== prov) out.push(`La factura parece ser de <b>${h(S.provs.find(p => p.id === L.proveedor_id)?.nombre || L.proveedor_texto || '')}</b>`);
+  if (L.total != null && numFac(F.total) > 0 && Math.abs(+L.total - numFac(F.total)) > 0.009) out.push(`La factura dice ${money(+L.total)} y se anotó ${money(numFac(F.total))}`);
+  const fac = {}; for (const it of L.items || []) if (it.producto_id != null) fac[it.producto_id] = (fac[it.producto_id] || 0) + (+it.cantidad || 0);
+  if ((L.items || []).length) {
+    const ids = new Set([...Object.keys(fac), ...Object.keys(S.ing.qty).filter(k => +S.ing.qty[k] > 0)].map(Number));
+    for (const pid of ids) { const a = fac[pid] || 0, b = +S.ing.qty[pid] || 0; if (a !== b) out.push(`${h(S.P[pid]?.nombre || 'Producto ' + pid)}: factura ${a}, contado ${b}`); }
+    const sin = (L.items || []).filter(i => i.producto_id == null);
+    if (sin.length) out.push(`Sin identificar: ${sin.map(i => h(i.texto) + (i.cantidad != null ? ' (' + i.cantidad + ')' : '')).join(', ')}`);
+  }
+  return out;
+}
+function facDifHTML() {
+  const F = S.ing.fac; if (!F.lectura) return '';
+  if (!F.lectura.legible) return '<div class="err">No se pudo leer la factura. Tome la foto más de cerca, con buena luz, o escriba los datos a mano.</div>';
+  const d = facDifs();
+  return d.length ? `<div class="flash warn small"><b>No cuadra con lo contado:</b><br>${d.join('<br>')}</div>` : '<div class="flash ok small">La factura cuadra con lo contado.</div>';
+}
+function facRefrescar() { const d = $('facdif'); if (d) d.innerHTML = facDifHTML(); const b = $('ingbtn'); if (b) b.outerHTML = ingBoton(); }
+function facBox() {
+  const F = (S.ing.fac ||= facVacia());
+  return `<div class="panel stack fac-box">
+   <div class="row" style="justify-content:space-between;align-items:center"><h3>Factura o ticket</h3>
+    <div class="row"><label class="btn primary" for="faccam">Tomar foto</label><label class="btn" for="facarch">Subir archivo</label></div></div>
+   <input type="file" id="faccam" accept="image/*" capture="environment" hidden>
+   <input type="file" id="facarch" accept="image/*,application/pdf" multiple hidden>
+   ${F.fotos.length ? `<div class="thumbs">${F.fotos.map((f, i) => `<div class="th">${f.url ? `<img src="${f.url}" alt="Foto ${i + 1} de la factura">` : '<b>PDF</b>'}${F.leyendo ? '' : `<button data-act="facDel" data-v="${i}" aria-label="Quitar">×</button>`}</div>`).join('')}</div>` : ''}
+   ${F.subiendo ? '<div class="flash warn small">Subiendo…</div>' : ''}
+   ${F.fotos.length && !F.subiendo && !F.leyendo ? `<div><button class="btn" data-act="facLeer">${F.lectura ? 'Volver a leer' : 'Leer factura'}</button></div>` : ''}
+   ${F.leyendo ? '<div class="flash warn small">Leyendo la factura…</div>' : ''}
+   ${F.err ? `<div class="err">${h(F.err)}</div>` : ''}
+   <div id="facdif">${facDifHTML()}</div>
+   <div class="row" style="align-items:flex-end">
+    <div class="field" style="min-width:150px"><label for="facnum">N° de factura</label><input id="facnum" data-key="ing.fac.numero" value="${h(F.numero)}" autocomplete="off"></div>
+    <div class="field" style="min-width:150px"><label for="facfecha">Fecha</label><input id="facfecha" type="date" data-key="ing.fac.fecha" value="${h(F.fecha)}"></div>
+    <div class="field" style="min-width:130px"><label for="factot">Total $</label><input id="factot" data-key="ing.fac.total" inputmode="decimal" value="${h(F.total)}" placeholder="0.00" autocomplete="off"></div>
+   </div>
+   <div class="field"><label>Forma de pago</label><div class="chips">${Object.entries(FORMA).map(([k, t]) => `<button class="chip" data-act="facForma" data-v="${k}" aria-pressed="${F.forma === k}">${t}</button>`).join('')}</div></div>
+   ${F.forma === 'credito' ? `<div class="field" style="max-width:200px"><label for="facvence">Vence</label><input id="facvence" type="date" data-key="ing.fac.vence" value="${h(F.vence)}"></div>` : ''}
+   ${F.forma === 'transferencia' ? `<div class="field" style="max-width:260px"><label for="facrefin">Referencia (si ya se pagó)</label><input id="facrefin" data-key="ing.fac.ref" value="${h(F.ref)}" autocomplete="off"></div>` : ''}
+  </div>`;
+}
+async function facSubir(files) {
+  const F = S.ing.fac; const lugar = 6 - F.fotos.length; if (lugar <= 0) { toast('Máximo 6 fotos por factura.'); return; }
+  F.err = ''; F.subiendo += Math.min(files.length, lugar); render();
+  for (const f of files.slice(0, lugar)) {
+    try {
+      const pdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+      let blob, url = null, tipo;
+      if (pdf) { if (f.size > 15e6) throw new Error('El PDF pesa más de 15 MB'); blob = f; tipo = 'application/pdf'; }
+      else { const c = await comprimir(f); blob = b64aBlob(c.data); url = c.url; tipo = 'image/jpeg'; }
+      const path = `${hoy()}/${crypto.randomUUID()}.${pdf ? 'pdf' : 'jpg'}`;
+      const { error } = await sb.storage.from('facturas').upload(path, blob, { contentType: tipo, upsert: false });
+      if (error) throw error;
+      F.fotos.push({ path, url });
+    } catch (e) { F.err = 'No se pudo subir: ' + errMsg(e); }
+    F.subiendo--; render();
+  }
+}
+async function facLeer() {
+  const F = S.ing.fac; F.leyendo = true; F.err = ''; render();
+  try {
+    const { data, error } = await sb.functions.invoke('leer-factura', { body: { fotos: F.fotos.map(f => f.path) } });
+    if (error) throw error;
+    if (data.error) F.err = data.error + ' Puede escribir los datos a mano.';
+    else {
+      const L = data.lectura; F.lectura = L;
+      if (L.numero && !F.numero) F.numero = L.numero;
+      if (L.fecha && esFecha(L.fecha)) F.fecha = L.fecha;
+      if (L.total != null && !F.total) F.total = (+L.total).toFixed(2);
+    }
+  } catch (e) { F.err = esRed(e) ? 'Sin internet no se puede leer la factura. Escriba los datos a mano.' : 'No se pudo leer la factura. Escriba los datos a mano.'; }
+  F.leyendo = false; render();
+}
+function facPayload() {
+  const F = S.ing.fac;
+  return { numero: F.numero.trim() || null, fecha: F.fecha || null, total: +numFac(F.total).toFixed(2), fotos: F.fotos.map(f => f.path), lectura: F.lectura,
+    forma_pago: F.forma, vence: F.forma === 'credito' ? F.vence : null, referencia: F.forma === 'transferencia' ? (F.ref.trim() || null) : null };
+}
+function facResumen() {
+  const F = S.ing.fac; const d = facDifs();
+  return `<br><br>Factura ${h(F.numero || 'sin número')} · <b>${money(numFac(F.total))}</b> · ${FORMA[F.forma]}${F.forma === 'credito' ? ', vence ' + fFecha(F.vence) : ''}.${d.length ? `<br><span class="neg">${d.length} diferencia(s) con lo contado. La dueña las verá al revisar la factura.</span>` : ''}`;
+}
+function facDeIngreso(id) {
+  const f = S.facturas.find(x => x.ingreso_id === id);
+  return f ? `<button class="linkbtn" data-act="facVer" data-v="${f.id}">${money(+f.total)}</button> ${PAGO_PILL[facEstado(f)]}` : '<span class="muted">—</span>';
+}
+function vFacturas() {
+  if (!S.facturasOk) return head('Compras', 'Facturas', '') + '<div class="note">Corra el SQL 23 en Supabase.</div>';
+  const T = S.facturas, vivas = T.filter(f => f.estado_pago !== 'anulada');
+  const tot = a => money(sum(a.map(f => +f.total)));
+  const porPagar = vivas.filter(f => f.estado_pago === 'por_pagar'), venc = porPagar.filter(facVencida), conf = vivas.filter(f => f.estado_pago === 'por_confirmar'), aprob = vivas.filter(f => f.validacion === 'pendiente');
+  const filtros = { todas: T, aprobar: aprob, pagar: [...porPagar, ...conf], vencidas: venc, pagadas: T.filter(f => f.estado_pago === 'pagada'), anuladas: T.filter(f => f.estado_pago === 'anulada') };
+  const nombres = { todas: 'Todas', aprobar: 'Por aprobar', pagar: 'Por pagar', vencidas: 'Vencidas', pagadas: 'Pagadas', anuladas: 'Anuladas' };
+  const sel = S.facF in filtros ? S.facF : 'todas'; const lista = filtros[sel];
+  return head('Compras', 'Facturas', '') + `
+  <div class="kpis">
+   <div class="kpi"><span class="muted">Crédito por pagar</span><b class="num">${tot(porPagar)}</b><span class="muted">${porPagar.length} ${porPagar.length === 1 ? 'factura' : 'facturas'}</span></div>
+   <div class="kpi ${venc.length ? 'bad' : ''}"><span class="muted">Vencido</span><b class="num">${tot(venc)}</b><span class="muted">${venc.length ? venc.length + ' vencida(s)' : 'nada vencido'}</span></div>
+   <div class="kpi ${conf.length ? 'warn' : ''}"><span class="muted">Transferencias por confirmar</span><b class="num">${tot(conf)}</b><span class="muted">${conf.length} ${conf.length === 1 ? 'factura' : 'facturas'}</span></div>
+   <div class="kpi ${aprob.length ? 'warn' : ''}"><span class="muted">Por aprobar</span><b class="num">${aprob.length}</b><span class="muted">${aprob.filter(f => (f.diferencias || []).length).length} con diferencias</span></div>
+  </div>
+  <section class="panel stack">
+   <div class="chips">${Object.keys(filtros).map(k => `<button class="chip" data-act="facF" data-v="${k}" aria-pressed="${sel === k}">${nombres[k]} · ${filtros[k].length}</button>`).join('')}</div>
+   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th>N°</th><th class="r">Total</th><th>Pago</th><th>Vence</th><th>Revisión</th><th></th></tr></thead><tbody>
+   ${lista.map(f => `<tr><td>${fFecha(f.fecha_factura || f.creada_en.slice(0, 10))}</td><td>${h(f.proveedores?.nombre)}</td><td>${h(f.numero || '—')}</td><td class="r num">${money(+f.total)}</td>
+     <td>${FORMA[f.forma_pago]} · ${PAGO_PILL[facEstado(f)]}</td><td>${f.vence && !['pagada', 'anulada'].includes(f.estado_pago) ? fFecha(f.vence) : '<span class="muted">—</span>'}</td>
+     <td>${VALID_PILL[f.validacion]}${(f.diferencias || []).length ? ` <span class="neg small">${f.diferencias.length} dif.</span>` : ''}</td>
+     <td class="r"><button class="btn" data-act="facVer" data-v="${f.id}">Ver</button></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No hay facturas.</td></tr>'}
+   </tbody></table></div>
+  </section>`;
+}
+async function facAbrir(id) {
+  const f = S.facturas.find(x => x.id === id); if (!f) return;
+  S.modal = { tipo: 'factura', f, accion: null, con: '', ref: '', motivo: '', err: '', busy: false, urls: null }; renderModal();
+  const urls = await Promise.all((f.fotos || []).map(p => sb.storage.from('facturas').createSignedUrl(p, 600).then(r => r.data?.signedUrl).catch(() => null)));
+  if (S.modal?.f?.id === id) { S.modal.urls = urls; renderModal(); }
+}
+function htmlFactura(m) {
+  const f = m.f, est = facEstado(f), own = isOwner(), L = f.lectura;
+  const dif = (f.diferencias || []).map(d => d.tipo === 'cantidad' ? `${h(d.producto)}: factura ${d.factura}, contado ${d.recibido}` : d.tipo === 'sin_identificar' ? `Sin identificar: ${h(d.texto)}${d.factura != null ? ' (' + d.factura + ')' : ''}` : h(d.texto));
+  const puedePagar = ['por_pagar', 'por_confirmar'].includes(f.estado_pago) && f.validacion !== 'rechazada';
+  const form = m.accion === 'pagar' ? `<div class="stack" style="gap:10px">
+      ${f.forma_pago === 'credito' ? `<div class="field"><label>¿Cómo se pagó?</label><div class="chips">${['efectivo', 'transferencia'].map(k => `<button class="chip" data-act="facCon" data-v="${k}" aria-pressed="${m.con === k}">${FORMA[k]}</button>`).join('')}</div></div>` : ''}
+      ${m.con === 'transferencia' ? `<div class="field" style="max-width:280px"><label for="facref">Referencia de la transferencia</label><input id="facref" value="${h(m.ref || f.referencia || '')}" autocomplete="off"></div>` : ''}
+      <div><button class="btn primary" data-act="facOk" ${m.busy ? 'disabled' : ''}>Confirmar pago de ${money(+f.total)}</button></div></div>`
+    : m.accion === 'rechazar' || m.accion === 'anular' ? `<div class="stack" style="gap:10px"><div class="field"><label for="facmotivo">Motivo</label><input id="facmotivo" value="${h(m.motivo)}" autocomplete="off"></div>
+      <div><button class="btn ${m.accion === 'anular' ? 'danger' : 'primary'}" data-act="facOk" ${m.busy ? 'disabled' : ''}>${m.accion === 'anular' ? 'Anular factura' : 'Rechazar factura'}</button></div></div>` : '';
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Factura"><div class="row" style="justify-content:space-between"><h2>Factura ${h(f.numero || 'sin número')}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>
+   <p class="muted" style="margin:0">${h(f.proveedores?.nombre)} · ${f.fecha_factura ? fFecha(f.fecha_factura) : 'sin fecha'} · subió ${h(f.creada_por)} el ${fCuando(f.creada_en)}</p>
+   <div class="row" style="gap:18px;align-items:center"><b style="font-size:28px" class="num">${money(+f.total)}</b><span>${FORMA[f.forma_pago]} · ${PAGO_PILL[est]}</span>${VALID_PILL[f.validacion]}</div>
+   <div class="small stack" style="gap:4px">
+    ${f.vence && !['pagada', 'anulada'].includes(f.estado_pago) ? `<span>Vence: <b>${fFecha(f.vence)}</b>${facVencida(f) ? ` <span class="neg">(hace ${diasDesde(f.vence)} días)</span>` : ''}</span>` : ''}
+    ${f.estado_pago === 'pagada' ? `<span>Pagada${f.pagada_con ? ' en ' + FORMA[f.pagada_con].toLowerCase() : ''}${f.referencia ? ' · ref. ' + h(f.referencia) : ''} · ${h(f.pagada_por || '')} ${f.pagada_en ? fCuando(f.pagada_en) : ''}</span>` : f.referencia ? `<span>Referencia: ${h(f.referencia)}</span>` : ''}
+    ${f.validada_por ? `<span>${f.validacion === 'aprobada' ? 'Aprobó' : 'Rechazó'} ${h(f.validada_por)} · ${fCuando(f.validada_en)}${f.motivo_rechazo ? ' · ' + h(f.motivo_rechazo) : ''}</span>` : ''}
+    ${f.estado_pago === 'anulada' ? `<span class="neg">Anuló ${h(f.anulada_por)} · ${fCuando(f.anulada_en)} · ${h(f.motivo_anulacion)}</span>` : ''}
+   </div>
+   ${dif.length ? `<div class="flash warn small"><b>No cuadra con lo contado:</b><br>${dif.join('<br>')}</div>` : L ? '<div class="flash ok small">La factura cuadra con lo contado.</div>' : ''}
+   ${L?.items?.length ? `<details><summary class="small">${L.items.length} líneas leídas de la factura</summary><table class="small"><tbody>${L.items.map(i => `<tr><td>${h(i.texto)}</td><td class="r">${i.cantidad ?? '?'}</td><td class="r">${i.monto != null ? money(+i.monto) : ''}</td></tr>`).join('')}</tbody></table>${L.observaciones ? `<p class="muted small">${h(L.observaciones)}</p>` : ''}</details>` : ''}
+   <div class="thumbs big">${(f.fotos || []).map((p, i) => { const u = m.urls?.[i]; return /\.pdf$/i.test(p) ? (u ? `<a class="th" href="${u}" target="_blank" rel="noopener"><b>Abrir PDF</b></a>` : '<div class="th"><span class="muted small">PDF</span></div>')
+     : u ? `<a class="th" href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="Foto ${i + 1} de la factura"></a>` : `<div class="th"><span class="muted small">${m.urls ? 'No se pudo cargar' : 'Cargando foto…'}</span></div>`; }).join('')}</div>
+   ${f.estado_pago !== 'anulada' ? `<div class="row">
+     ${own && f.validacion !== 'aprobada' ? `<button class="btn primary" data-act="facAprobar" ${m.busy ? 'disabled' : ''}>Aprobar</button>` : ''}
+     ${own && f.validacion !== 'rechazada' ? `<button class="btn" data-act="facAccion" data-v="rechazar" aria-pressed="${m.accion === 'rechazar'}">Rechazar</button>` : ''}
+     ${puedePagar ? `<button class="btn" data-act="facAccion" data-v="pagar" aria-pressed="${m.accion === 'pagar'}">Marcar pagada</button>` : ''}
+     <button class="btn" data-act="facAccion" data-v="anular" aria-pressed="${m.accion === 'anular'}">Anular</button></div>` : ''}
+   ${form}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+  </div></div>`;
+}
+async function facEjecutar(fn, ok) {
+  const m = S.modal; m.busy = true; m.err = ''; renderModal();
+  try { await fn(); S.modal = null; renderModal(); toast(ok); await cargarOficina(); render(); }
+  catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
+}
+async function facConfirmar() {
+  const m = S.modal, id = m.f.id;
+  if (m.accion === 'pagar') {
+    if (!m.con) { m.err = 'Elija cómo se pagó.'; renderModal(); return; }
+    return facEjecutar(() => rpc('pagar_factura', { p_id: id, p_con: m.con, p_referencia: m.con === 'transferencia' ? (m.ref || m.f.referencia || '').trim() || null : null }), 'Factura pagada');
+  }
+  if (m.accion === 'rechazar') return facEjecutar(() => rpc('validar_factura', { p_id: id, p_aprobar: false, p_motivo: m.motivo }), 'Factura rechazada');
+  if (m.accion === 'anular') return facEjecutar(() => rpc('anular_factura', { p_id: id, p_motivo: m.motivo }), 'Factura anulada');
 }
 
 function dibujarCodigos() { if (window.JsBarcode) document.querySelectorAll('#modal svg[data-code]').forEach(s => { try { JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2, background: '#ffffff', lineColor: '#111111' }); } catch { } }); }
@@ -1200,7 +1395,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0 };
@@ -1634,6 +1829,7 @@ function htmlCorregir(m) {
 function renderModal() {
   const m = S.modal; const el = $('modal'); if (!m) { el.innerHTML = ''; return; }
   if (m.tipo === 'corregir') { el.innerHTML = htmlCorregir(m); return; }
+  if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
   if (m.tipo === 'confirm') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2><p class="muted" style="margin:0">${m.texto}</p>${m.err ? `<div class="err">${h(m.err)}</div>` : ''}<div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cancelar</button><button class="btn ${m.peligro ? 'danger' : 'primary'}" data-act="mOk" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : h(m.okLabel)}</button></div></div></div>`; return; }
   el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2>
@@ -1691,6 +1887,15 @@ document.addEventListener('click', async ev => {
       case 'view': S.view = v; S.modal = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
+      case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
+      case 'facLeer': await facLeer(); return;
+      case 'facForma': S.ing.fac.forma = v; break;
+      case 'facVer': await facAbrir(+v); return;
+      case 'facAccion': S.modal.accion = S.modal.accion === v ? null : v; S.modal.err = ''; if (v === 'pagar') S.modal.con = S.modal.f.forma_pago === 'transferencia' ? 'transferencia' : (S.modal.f.forma_pago === 'efectivo' ? 'efectivo' : ''); renderModal(); return;
+      case 'facCon': S.modal.con = v; renderModal(); return;
+      case 'facAprobar': await facEjecutar(() => rpc('validar_factura', { p_id: S.modal.f.id, p_aprobar: true, p_motivo: null }), 'Factura aprobada'); return;
+      case 'facOk': await facConfirmar(); return;
+      case 'facF': S.facF = v; break;
       case 'closeIng': {
         const items = Object.entries(S.ing.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, unidades: +n }));
         const comp = S.compras.find(c => c.id === +S.ing.compra); const provId = comp ? comp.proveedor_id : +S.ing.prov;
@@ -1698,8 +1903,10 @@ document.addEventListener('click', async ev => {
         let aviso = '';
         if (comp) { const rec = recibidoCompra(comp); const falta = comp.compra_items.filter(i => (rec[i.producto_id] || 0) + (+S.ing.qty[i.producto_id] || 0) < i.cantidad);
           if (falta.length) aviso = `<br><br><span class="neg">Quedan pendientes ${falta.length} producto(s) del pedido ${h(comp.codigo)}: ${falta.slice(0, 5).map(i => h(S.P[i.producto_id]?.nombre)).join(', ')}${falta.length > 5 ? '…' : ''}.</span>`; }
-        confirmar('Cerrar ingreso', `${items.length} productos, ${sum(items.map(i => i.unidades))} unidades de <b>${h(prov?.nombre)}</b>${comp ? ' (pedido ' + h(comp.codigo) + ')' : ''}. Queda registrado a nombre de ${h(S.perfil.nombre)}.${aviso}`, 'Cerrar ingreso', async () => {
-          await rpc('cerrar_ingreso', comp ? { p_proveedor: provId, p_items: items, p_compra: comp.id } : { p_proveedor: provId, p_items: items }); S.ing.qty = {}; S.ing.compra = ''; toast('Ingreso cerrado. Bodega actualizada.'); await cargarOficina(); });
+        confirmar('Cerrar ingreso', `${items.length} productos, ${sum(items.map(i => i.unidades))} unidades de <b>${h(prov?.nombre)}</b>${comp ? ' (pedido ' + h(comp.codigo) + ')' : ''}. Queda registrado a nombre de ${h(S.perfil.nombre)}.${pideFactura() ? facResumen() : ''}${aviso}`, 'Cerrar ingreso', async () => {
+          if (S.facturasOk) await rpc('cerrar_ingreso_factura', { p_proveedor: provId, p_items: items, p_compra: comp?.id ?? null, p_factura: pideFactura() ? facPayload() : null });
+          else await rpc('cerrar_ingreso', comp ? { p_proveedor: provId, p_items: items, p_compra: comp.id } : { p_proveedor: provId, p_items: items });
+          S.ing.qty = {}; S.ing.compra = ''; S.ing.fac = facVacia(); toast('Ingreso cerrado. Bodega actualizada.'); await cargarOficina(); });
         return;
       }
       case 'occat': S.oc.cat = v; S.oc.buscar = ''; break;
@@ -2009,7 +2216,8 @@ function despues(k) {
     document.querySelector(`[data-row="${k.split('.')[3]}"]`)?.classList.toggle('done', getKey(k) !== '');
     const go = $('cdgo'); if (go) { go.disabled = done < prods.length; go.textContent = done < prods.length ? `Faltan ${prods.length - done} por contar` : 'Revisar y cerrar'; }
     document.querySelectorAll('[data-act="cdcat"]').forEach(c => { const ps = prods.filter(p => p.categoria_id === c.dataset.v); c.textContent = `${S.cats.find(x => x.id === c.dataset.v)?.nombre} · ${ps.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length}/${ps.length}`; }); }
-  if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; $('ingbtn').disabled = !tot; }
+  if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; facRefrescar(); }
+  if (k.startsWith('ing.fac.')) facRefrescar();
   if (k.startsWith('oc.qty')) { const el = Object.entries(S.oc.qty).filter(([, n]) => +n > 0); const est = sum(el.map(([pid, n]) => +n * (S.costos[pid] || 0)));
     const t = $('octot'); if (t) t.textContent = `${sum(el.map(([, n]) => +n))} unidades${est ? ' · aprox. ' + money(est) : ''}`; const b = $('ocbtn'); if (b) b.disabled = !el.length; }
   if (k.startsWith('arm.qty')) { const [, , su] = k.split('.'); const t = $('armtot-' + su); if (t) t.textContent = sum(Object.values(S.arm.qty[su] || {}).map(x => +x || 0)) + ' unidades'; }
@@ -2024,6 +2232,8 @@ document.addEventListener('input', ev => {
     const el = $(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return;
   }
   if (ev.target.id === 'ccmotivo') { S.modal.motivo = ev.target.value; return; }
+  if (ev.target.id === 'facmotivo') { S.modal.motivo = ev.target.value; return; }
+  if (ev.target.id === 'facref') { S.modal.ref = ev.target.value; return; }
   if (ev.target.id === 'cccinta') { S.modal.cinta = ev.target.value; return; }
   if (ev.target.dataset.inv) { const pid = ev.target.dataset.inv; const v = ev.target.value.replace(/\D/g, '').slice(0, 5); ev.target.value = v; const I = S.inv; if (v === '') delete I.vals[pid]; else I.vals[pid] = v;
     const n = S.exist[I.suc]?.[pid] || 0; const d = v === '' ? null : +v - n; const c1 = $('invd-' + pid); if (c1) c1.innerHTML = difInv(d); const c2 = $('invv-' + pid); if (c2) c2.innerHTML = d ? moneyS(d * (S.costos[pid] || 0)) : '<span class="muted">—</span>';
@@ -2041,6 +2251,7 @@ document.addEventListener('change', async ev => {
   if (ev.target.id === 'cdagregar') { const pid = +ev.target.value; if (!pid) return; const cd = S.t.cd; (cd.extra ||= []).push(pid);
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
+  if (ev.target.id === 'faccam' || ev.target.id === 'facarch') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await facSubir(files); return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
     const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
     const cd = S.t.cd; cd.fotosLocal ||= [];
@@ -2068,6 +2279,7 @@ document.addEventListener('change', async ev => {
   if (k === 'pk.pid') { S.pk.pid = +ev.target.value; S.pk.last = []; render(); }
   if (k === 'pk.n') { if (!(+S.pk.n > 0)) S.pk.n = '1'; render(); }
   if (k.startsWith('oc.qty') || k === 'oc.prov' || k.startsWith('oc.provDe')) { render(); return; }
+  if (k === 'ing.prov') { render(); return; }
   if (k === 'np.cat' || k === 'ing.compra') { if (k === 'ing.compra') { S.ing.qty = {}; S.ing.buscar = ''; } render(); }
   if (k === 'planAdd' && ev.target.value) { S.plan[S.planEdit].items[ev.target.value] = 1; render(); }
   if (k.startsWith('visit.counts') || k.startsWith('plan.')) render();
