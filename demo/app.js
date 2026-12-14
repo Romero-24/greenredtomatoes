@@ -65,16 +65,17 @@ const ICON = {
   box: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
   metricas: NI('<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>'),
   compras: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
+  pagos: NI('<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>'),
   facturas: NI('<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h4"/>'),
   armado: NI('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="m8.5 15.5 2 2 4-4"/>'),
   proveedores: NI('<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>'),
   qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
 const NAV = {
-  duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas']]],
+  duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas'], ['pagos', 'Pagos']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas']]],
   ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]],
   ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['invsuc', 'Inventario sucursales'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['equipo', 'Equipo']]]],
-  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]]],
+  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['pagos', 'Pagos'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]]],
 };
 // Menú según el enfoque (si no está aquí, usa el del rol)
 const NAV_ENFOQUE = { distribucion: [['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos']]], ['Catálogo', [['productos', 'Productos'], ['proveedores', 'Proveedores']]]] };
@@ -102,7 +103,7 @@ const S = {
   compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, provDe: {}, cat: 'beb', buscar: '' }, ocAbierta: null,
   arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
   met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
-  mer: { tab: 'pend', dias: 30, suc: '', pend: null, hist: null, cargando: false, err: '' }, merPend: 0, ext: { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }, inv: { suc: null, buscar: '', vals: {}, motivo: '', todos: false },
+  mer: { tab: 'pend', dias: 30, suc: '', pend: null, hist: null, cargando: false, err: '' }, merPend: 0, pag: { per: '7', datos: null, cargando: false, err: '', ver: 'pend' }, ext: { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }, inv: { suc: null, buscar: '', vals: {}, motivo: '', todos: false },
   planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc', suc: null, vista: 'suc' }, pedidos: {}, recetas: {}, listos: {}, listaOk: false, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
   login: { user: '', err: '', busy: false },
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
@@ -583,7 +584,7 @@ function facBox() {
     <div class="field" style="min-width:150px"><label for="facfecha">Fecha</label><input id="facfecha" type="date" data-key="ing.fac.fecha" value="${h(F.fecha)}"></div>
     <div class="field" style="min-width:130px"><label for="factot">Total $</label><input id="factot" data-key="ing.fac.total" inputmode="decimal" value="${h(F.total)}" placeholder="0.00" autocomplete="off"></div>
    </div>
-   <div class="field"><label>Forma de pago</label><div class="chips">${Object.entries(FORMA).map(([k, t]) => `<button class="chip" data-act="facForma" data-v="${k}" aria-pressed="${F.forma === k}">${t}</button>`).join('')}</div></div>
+   <div class="field"><label>Forma de pago</label><div class="chips">${Object.entries(FORMA).filter(([k]) => k !== 'credito').map(([k, t]) => `<button class="chip" data-act="facForma" data-v="${k}" aria-pressed="${F.forma === k}">${t}</button>`).join('')}</div></div>
    ${F.forma === 'credito' ? `<div class="field" style="max-width:200px"><label for="facvence">Vence</label><input id="facvence" type="date" data-key="ing.fac.vence" value="${h(F.vence)}"></div>` : ''}
    ${F.forma === 'transferencia' ? `<div class="field" style="max-width:260px"><label for="facrefin">Referencia (si ya se pagó)</label><input id="facrefin" data-key="ing.fac.ref" value="${h(F.ref)}" autocomplete="off"></div>` : ''}
   </div>`;
@@ -637,14 +638,15 @@ function vFacturas() {
   if (!S.facturasOk) return head('Compras', 'Facturas', '') + '<div class="note">Corra el SQL 23 en Supabase.</div>';
   const T = S.facturas, vivas = T.filter(f => f.estado_pago !== 'anulada');
   const tot = a => money(sum(a.map(f => +f.total)));
+  const mes = T.filter(f => f.estado_pago === 'pagada' && f.pagada_en && isoLocal(new Date(f.pagada_en)) >= hoy().slice(0, 8) + '01');
   const porPagar = vivas.filter(f => f.estado_pago === 'por_pagar'), venc = porPagar.filter(facVencida), conf = vivas.filter(f => f.estado_pago === 'por_confirmar'), aprob = vivas.filter(f => f.validacion === 'pendiente');
-  const filtros = { todas: T, aprobar: aprob, pagar: [...porPagar, ...conf], vencidas: venc, pagadas: T.filter(f => f.estado_pago === 'pagada'), anuladas: T.filter(f => f.estado_pago === 'anulada') };
+  const filtros = { todas: T, aprobar: aprob, pagar: [...porPagar, ...conf], ...(venc.length ? { vencidas: venc } : {}), pagadas: T.filter(f => f.estado_pago === 'pagada'), anuladas: T.filter(f => f.estado_pago === 'anulada') };
   const nombres = { todas: 'Todas', aprobar: 'Por aprobar', pagar: 'Por pagar', vencidas: 'Vencidas', pagadas: 'Pagadas', anuladas: 'Anuladas' };
   const sel = S.facF in filtros ? S.facF : 'todas'; const lista = filtros[sel];
   return head('Compras', 'Facturas', '') + `
   <div class="kpis">
-   <div class="kpi"><span class="muted">Crédito por pagar</span><b class="num">${tot(porPagar)}</b><span class="muted">${porPagar.length} ${porPagar.length === 1 ? 'factura' : 'facturas'}</span></div>
-   <div class="kpi ${venc.length ? 'bad' : ''}"><span class="muted">Vencido</span><b class="num">${tot(venc)}</b><span class="muted">${venc.length ? venc.length + ' vencida(s)' : 'nada vencido'}</span></div>
+   <div class="kpi"><span class="muted">Pagado en efectivo · este mes</span><b class="num">${tot(mes.filter(f => f.pagada_con === 'efectivo'))}</b></div>
+   <div class="kpi"><span class="muted">Pagado por transferencia · este mes</span><b class="num">${tot(mes.filter(f => f.pagada_con === 'transferencia'))}</b></div>
    <div class="kpi ${conf.length ? 'warn' : ''}"><span class="muted">Transferencias por confirmar</span><b class="num">${tot(conf)}</b><span class="muted">${conf.length} ${conf.length === 1 ? 'factura' : 'facturas'}</span></div>
    <div class="kpi ${aprob.length ? 'warn' : ''}"><span class="muted">Por aprobar</span><b class="num">${aprob.length}</b><span class="muted">${aprob.filter(f => (f.diferencias || []).length).length} con diferencias</span></div>
   </div>
@@ -709,6 +711,174 @@ async function facConfirmar() {
   }
   if (m.accion === 'rechazar') return facEjecutar(() => rpc('validar_factura', { p_id: id, p_aprobar: false, p_motivo: m.motivo }), 'Factura rechazada');
   if (m.accion === 'anular') return facEjecutar(() => rpc('anular_factura', { p_id: id, p_motivo: m.motivo }), 'Factura anulada');
+}
+
+/* ---------- pagos: cierre de sucursal, cuentas por cobrar y resumen ---------- */
+const pNum = v => numFac(v) || 0;
+function pagosCd(cd) {
+  return { efectivo: pNum(cd.pef), tarjeta: pNum(cd.pta),
+    por_cobrar: (cd.pcob || []).filter(x => (x.cliente || '').trim() || pNum(x.monto)).map(x => ({ cliente: (x.cliente || '').trim(), monto: pNum(x.monto) })) };
+}
+const sumaPagos = cd => { const p = pagosCd(cd); return p.efectivo + p.tarjeta + sum(p.por_cobrar.map(x => x.monto)); };
+function pagosFalta(cd) {
+  const cinta = pNum(cd.cinta), p = pagosCd(cd);
+  if (p.por_cobrar.some(x => x.cliente.length < 2 || !(x.monto > 0))) return 'En "por cobrar" escriba a quién y el monto';
+  if (cinta > 0 && Math.abs(sumaPagos(cd) - cinta) > 0.009) return `Los pagos suman ${money(sumaPagos(cd))} y la cinta dice ${money(cinta)}`;
+  return '';
+}
+function pagosEstado(cd) {
+  const f = pagosFalta(cd); if (f) return `<div class="flash warn">${h(f)}</div>`;
+  return pNum(cd.cinta) > 0 ? '<div class="flash ok">Cuadra con el total de la cinta.</div>' : '';
+}
+function pagosBox(cd) {
+  const L = cd.pcob || [];
+  return `<div class="panel stack pagos-box"><h3>Formas de pago</h3>
+   <div class="row">
+    <div class="field"><label for="cdpef">Efectivo ($)</label><input id="cdpef" data-key="t.cd.pef" inputmode="decimal" value="${h(cd.pef || '')}" placeholder="0.00"></div>
+    <div class="field"><label for="cdpta">Tarjeta ($)</label><input id="cdpta" data-key="t.cd.pta" inputmode="decimal" value="${h(cd.pta || '')}" placeholder="0.00"></div>
+   </div>
+   <div class="field"><label>Por cobrar</label>
+    ${L.map((x, i) => `<div class="row pcob-row"><input data-pcob="${i}|cliente" value="${h(x.cliente)}" placeholder="¿A quién? Ej. Call center Tigo" aria-label="Cliente por cobrar ${i + 1}"><input data-pcob="${i}|monto" inputmode="decimal" value="${h(x.monto)}" placeholder="0.00" aria-label="Monto por cobrar ${i + 1}"><button class="tbtn ghost" data-act="pcobDel" data-v="${i}" aria-label="Quitar">×</button></div>`).join('')}
+    <div><button class="tbtn ghost" data-act="pcobAdd">+ Agregar por cobrar</button></div></div>
+   <div id="cdpsum">${pagosEstado(cd)}</div>
+  </div>`;
+}
+function pagosDeLectura(cd, L) {
+  let ef = 0, ta = 0, cob = 0, hay = false;
+  for (const p of L.pagos || []) {
+    if (p.monto == null) continue; const f = norm(p.forma); hay = true;
+    if (/efect|cash|contado/.test(f)) ef += +p.monto; else if (/cobrar|cuenta|cxc|vale|credito cliente/.test(f)) cob += +p.monto; else ta += +p.monto;
+  }
+  if (!hay) return;
+  cd.pef = ef ? ef.toFixed(2) : ''; cd.pta = ta ? ta.toFixed(2) : '';
+  if (cob) cd.pcob = [{ cliente: '', monto: cob.toFixed(2) }];
+}
+async function rpcConPagos(nombre, args) {
+  try { return await q(sb.rpc(nombre, args)); }
+  catch (e) { // servidor sin el SQL 24: se manda sin los pagos
+    if (args.p_pagos && !esRed(e) && /p_pagos|schema cache|could not find the function/i.test(errMsg(e))) { const { p_pagos, ...resto } = args; return q(sb.rpc(nombre, resto)); }
+    throw e;
+  }
+}
+function pagosCierreHTML(c) {
+  if (c.pago_efectivo == null && c.pago_tarjeta == null) return '';
+  const suma = (+c.pago_efectivo || 0) + (+c.pago_tarjeta || 0) + (+c.pago_por_cobrar || 0);
+  return `<div class="row small" style="gap:18px"><span>Efectivo <b>${money(+c.pago_efectivo || 0)}</b></span><span>Tarjeta <b>${money(+c.pago_tarjeta || 0)}</b></span><span>Por cobrar <b>${money(+c.pago_por_cobrar || 0)}</b></span>${c.cinta_total != null && Math.abs(suma - +c.cinta_total) > 0.009 ? `<span class="neg">No cuadra con la cinta (${money(suma)})</span>` : ''}</div>`;
+}
+async function abrirPagosCorr(id) {
+  let c, ctas = [];
+  try { c = await q(sb.from('cierres').select('*').eq('id', +id).single()); ctas = await q(sb.from('cuentas_cobrar').select('*').eq('cierre_id', +id).order('id')); }
+  catch (e) { toast('No se pudo abrir: ' + h(errMsg(e))); return; }
+  S.modal = { tipo: 'pagosCorr', c, pef: c.pago_efectivo == null ? '' : String(c.pago_efectivo), pta: c.pago_tarjeta == null ? '' : String(c.pago_tarjeta),
+    pcob: ctas.filter(x => x.estado === 'pendiente').map(x => ({ cliente: x.cliente, monto: String(x.monto) })), fijas: ctas.filter(x => x.estado === 'cobrada'), motivo: '', err: '', busy: false };
+  renderModal();
+}
+function htmlPagosCorr(m) {
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="Corregir pagos"><h2>Corregir pagos</h2>
+   <p class="muted" style="margin:0">${h(sucNombre(m.c.sucursal_id))} · ${fFecha(m.c.fecha)} · cinta ${money(+m.c.cinta_total || 0)}</p>
+   <div class="row"><div class="field"><label for="pcmef">Efectivo ($)</label><input id="pcmef" data-pcm="pef" inputmode="decimal" value="${h(m.pef)}"></div>
+    <div class="field"><label for="pcmta">Tarjeta ($)</label><input id="pcmta" data-pcm="pta" inputmode="decimal" value="${h(m.pta)}"></div></div>
+   <div class="field"><label>Por cobrar</label>
+    ${m.fijas.map(x => `<div class="small muted">${h(x.cliente)} · ${money(+x.monto)} · ya cobrada</div>`).join('')}
+    ${m.pcob.map((x, i) => `<div class="row pcob-row"><input data-pcmc="${i}|cliente" value="${h(x.cliente)}" placeholder="¿A quién?"><input data-pcmc="${i}|monto" inputmode="decimal" value="${h(x.monto)}" placeholder="0.00"><button class="btn" data-act="pcmDel" data-v="${i}" aria-label="Quitar">×</button></div>`).join('')}
+    <div><button class="btn" data-act="pcmAdd">+ Agregar por cobrar</button></div></div>
+   <div class="field"><label for="pcmmot">Motivo</label><input id="pcmmot" data-pcm="motivo" value="${h(m.motivo)}"></div>
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cancelar</button><button class="btn primary" data-act="pcmOk" ${m.busy ? 'disabled' : ''}>Guardar</button></div>
+  </div></div>`;
+}
+async function guardarPagosCorr() {
+  const m = S.modal; m.busy = true; m.err = ''; renderModal();
+  try {
+    await rpc('corregir_pagos_cierre', { p_cierre: m.c.id, p_motivo: m.motivo, p_pagos: { efectivo: pNum(m.pef), tarjeta: pNum(m.pta),
+      por_cobrar: m.pcob.filter(x => x.cliente.trim() || pNum(x.monto)).map(x => ({ cliente: x.cliente.trim(), monto: pNum(x.monto) })) } });
+    S.modal = null; renderModal(); toast('Pagos corregidos'); S.pag.datos = null; await cargarOficina(); render();
+  } catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
+}
+function rangoPagos() {
+  const p = S.pag.per;
+  if (p === 'hoy') return [hoy(), hoy()]; if (p === 'ayer') return [addDays(hoy(), -1), addDays(hoy(), -1)];
+  if (p === 'mes') return [hoy().slice(0, 8) + '01', hoy()]; return [addDays(hoy(), -6), hoy()];
+}
+async function cargarPagos() {
+  const P = S.pag; P.cargando = true; P.err = ''; const [d, a] = rangoPagos();
+  try {
+    const [cierres, pend, rango] = await Promise.all([
+      q(sb.from('cierres').select('id,sucursal_id,fecha,cinta_total,pago_efectivo,pago_tarjeta,pago_por_cobrar').gte('fecha', d).lte('fecha', a)),
+      sb.from('cuentas_cobrar').select('*').eq('estado', 'pendiente').order('fecha').then(r => r.error ? null : r.data),
+      sb.from('cuentas_cobrar').select('*').gte('fecha', d).lte('fecha', a).order('fecha').then(r => r.error ? null : r.data),
+    ]);
+    const ctas = {}; [...(pend || []), ...(rango || [])].forEach(x => { ctas[x.id] = x; });
+    P.datos = { cierres, cuentas: Object.values(ctas), ok: !!pend, d, a };
+  } catch (e) { P.err = errMsg(e); P.datos = null; }
+  P.cargando = false; render();
+}
+function vPagos() {
+  const P = S.pag;
+  const chips = `<div class="chips">${[['hoy', 'Hoy'], ['ayer', 'Ayer'], ['7', 'Últimos 7 días'], ['mes', 'Este mes']].map(([k, t]) => `<button class="chip" data-act="pagPer" data-v="${k}" aria-pressed="${P.per === k}">${t}</button>`).join('')}</div>`;
+  if (!P.datos) { if (!P.cargando && !P.err) setTimeout(cargarPagos); return head('General', 'Pagos', '') + chips + (P.err ? `<div class="err">${h(P.err)}</div>` : '<div class="note">Cargando…</div>'); }
+  const D = P.datos; if (!D.ok) return head('General', 'Pagos', '') + '<div class="note">Corra el SQL 24 en Supabase.</div>';
+  const C = D.cierres, con = C.filter(c => c.pago_efectivo != null || c.pago_tarjeta != null);
+  const tot = k => sum(con.map(c => +c[k] || 0));
+  const filas = S.suc.map(s => { const cs = C.filter(c => c.sucursal_id === s.id), cc = cs.filter(c => c.pago_efectivo != null || c.pago_tarjeta != null);
+    const ef = sum(cc.map(c => +c.pago_efectivo || 0)), ta = sum(cc.map(c => +c.pago_tarjeta || 0)), co = sum(cc.map(c => +c.pago_por_cobrar || 0)), ci = sum(cs.map(c => +c.cinta_total || 0));
+    const dif = cc.length ? sum(cc.map(c => +c.cinta_total || 0)) - ef - ta - co : 0; const sin = cs.length - cc.length;
+    return `<tr><td>${h(s.nombre)}</td><td class="r num">${money(ef)}</td><td class="r num">${money(ta)}</td><td class="r num">${money(co)}</td><td class="r num">${money(ci)}</td>
+      <td>${Math.abs(dif) > 0.009 ? `<span class="neg small">No cuadra ${money(dif)}</span> ` : ''}${sin ? `<span class="muted small">${sin} cierre(s) sin desglose</span>` : ''}${!cs.length ? '<span class="muted small">Sin cierres</span>' : ''}</td></tr>`; }).join('');
+  const pend = D.cuentas.filter(x => x.estado === 'pendiente'), cobr = D.cuentas.filter(x => x.estado === 'cobrada' && x.cobrada_en && isoLocal(new Date(x.cobrada_en)) >= D.d);
+  const lista = P.ver === 'cobradas' ? cobr : P.ver === 'todas' ? D.cuentas.filter(x => x.fecha >= D.d) : pend;
+  const enRango = f => f.pagada_en && isoLocal(new Date(f.pagada_en)) >= D.d && isoLocal(new Date(f.pagada_en)) <= D.a;
+  const pag = (S.facturas || []).filter(f => f.estado_pago === 'pagada' && enRango(f));
+  const provEf = sum(pag.filter(f => f.pagada_con === 'efectivo').map(f => +f.total)), provTr = sum(pag.filter(f => f.pagada_con === 'transferencia').map(f => +f.total));
+  const porConf = (S.facturas || []).filter(f => f.estado_pago === 'por_confirmar');
+  const EST = { pendiente: '<span class="pill warn">Pendiente</span>', cobrada: '<span class="pill ok">Cobrada</span>', anulada: '<span class="pill neutral">Anulada</span>' };
+  return head('General', 'Pagos', '') + chips + `
+  <section class="panel stack"><div class="panel-h"><h2>Ventas de las sucursales</h2></div>
+   <div class="kpis">
+    <div class="kpi"><span class="muted">Efectivo</span><b class="num">${money(tot('pago_efectivo'))}</b></div>
+    <div class="kpi"><span class="muted">Tarjeta</span><b class="num">${money(tot('pago_tarjeta'))}</b></div>
+    <div class="kpi"><span class="muted">Por cobrar</span><b class="num">${money(tot('pago_por_cobrar'))}</b></div>
+    <div class="kpi"><span class="muted">Total de cintas</span><b class="num">${money(sum(C.map(c => +c.cinta_total || 0)))}</b><span class="muted">${C.length} cierres</span></div>
+   </div>
+   <div class="tbl-wrap"><table><thead><tr><th>Sucursal</th><th class="r">Efectivo</th><th class="r">Tarjeta</th><th class="r">Por cobrar</th><th class="r">Cinta</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>
+  </section>
+  <section class="panel stack"><div class="panel-h"><h2>Cuentas por cobrar</h2><span class="num"><b>${money(sum(pend.map(x => +x.monto)))}</b> pendiente</span></div>
+   <div class="chips">${[['pend', 'Pendientes · ' + pend.length], ['cobradas', 'Cobradas en el período · ' + cobr.length], ['todas', 'Todas del período']].map(([k, t]) => `<button class="chip" data-act="pagVer" data-v="${k}" aria-pressed="${(P.ver || 'pend') === k}">${t}</button>`).join('')}</div>
+   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Sucursal</th><th>Cliente</th><th class="r">Monto</th><th>Estado</th><th></th></tr></thead><tbody>
+   ${lista.map(x => `<tr><td>${fFecha(x.fecha)}</td><td>${h(sucNombre(x.sucursal_id))}</td><td>${h(x.cliente)}</td><td class="r num">${money(+x.monto)}</td>
+     <td>${EST[x.estado]}${x.estado === 'cobrada' ? `<br><span class="muted small">${FORMA[x.cobrada_con] || ''}${x.referencia ? ' · ref. ' + h(x.referencia) : ''} · ${h(x.cobrada_por)}</span>` : x.estado === 'anulada' ? `<br><span class="muted small">${h(x.motivo || '')}</span>` : ''}</td>
+     <td class="r" style="white-space:nowrap">${x.estado === 'pendiente' ? `<button class="btn" data-act="ctaAbrir" data-v="${x.id}|cobrar">Cobrada</button> <button class="btn" data-act="ctaAbrir" data-v="${x.id}|anular">Anular</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No hay cuentas.</td></tr>'}
+   </tbody></table></div>
+  </section>
+  <section class="panel stack"><div class="panel-h"><h2>Pagos a proveedores</h2></div>
+   <div class="kpis">
+    <div class="kpi"><span class="muted">Efectivo</span><b class="num">${money(provEf)}</b></div>
+    <div class="kpi"><span class="muted">Transferencia</span><b class="num">${money(provTr)}</b></div>
+    <div class="kpi ${porConf.length ? 'warn' : ''}"><span class="muted">Transferencias por confirmar</span><b class="num">${money(sum(porConf.map(f => +f.total)))}</b><span class="muted">${porConf.length} ${porConf.length === 1 ? 'factura' : 'facturas'}</span></div>
+    <div class="kpi"><span class="muted">Total pagado</span><b class="num">${money(provEf + provTr)}</b><span class="muted"><button class="linkbtn" data-act="view" data-v="facturas">Ver facturas</button></span></div>
+   </div>
+  </section>`;
+}
+function htmlCobro(m) {
+  const x = m.cta;
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="Cuenta por cobrar"><h2>${m.accion === 'cobrar' ? 'Marcar cobrada' : 'Anular cuenta'}</h2>
+   <p class="muted" style="margin:0">${h(x.cliente)} · <b>${money(+x.monto)}</b> · ${h(sucNombre(x.sucursal_id))} · ${fFecha(x.fecha)}</p>
+   ${m.accion === 'cobrar' ? `<div class="field"><label>¿Cómo pagaron?</label><div class="chips">${['efectivo', 'transferencia'].map(k => `<button class="chip" data-act="ctaCon" data-v="${k}" aria-pressed="${m.con === k}">${FORMA[k]}</button>`).join('')}</div></div>
+     ${m.con === 'transferencia' ? `<div class="field"><label for="ctaref">Referencia</label><input id="ctaref" data-cta="ref" value="${h(m.ref)}" autocomplete="off"></div>` : ''}`
+    : `<div class="field"><label for="ctamot">Motivo</label><input id="ctamot" data-cta="motivo" value="${h(m.motivo)}" autocomplete="off"></div>`}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cancelar</button><button class="btn ${m.accion === 'anular' ? 'danger' : 'primary'}" data-act="ctaOk" ${m.busy ? 'disabled' : ''}>${m.accion === 'cobrar' ? 'Marcar cobrada' : 'Anular'}</button></div>
+  </div></div>`;
+}
+async function guardarCobro() {
+  const m = S.modal;
+  if (m.accion === 'cobrar' && !m.con) { m.err = 'Elija cómo pagaron.'; renderModal(); return; }
+  m.busy = true; m.err = ''; renderModal();
+  try {
+    if (m.accion === 'cobrar') await rpc('cobrar_cuenta', { p_id: m.cta.id, p_con: m.con, p_referencia: m.con === 'transferencia' ? m.ref.trim() || null : null });
+    else await rpc('anular_cuenta', { p_id: m.cta.id, p_motivo: m.motivo });
+    S.modal = null; renderModal(); toast(m.accion === 'cobrar' ? 'Cuenta cobrada' : 'Cuenta anulada'); await cargarPagos();
+  } catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
 }
 
 function dibujarCodigos() { if (window.JsBarcode) document.querySelectorAll('#modal svg[data-code]').forEach(s => { try { JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2, background: '#ffffff', lineColor: '#111111' }); } catch { } }); }
@@ -1395,7 +1565,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0 };
@@ -1587,7 +1757,7 @@ const sinProductos = () => !(S.t.relevantes && S.t.relevantes.length);
 function ordenCierre() { const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i])); const cd = S.t.cd || {};
   const base = S.t.prods.filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || cd.vend?.[p.id] !== undefined);
   return base.slice().sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre)); }
-function nuevoCd() { return { vend: {}, cinta: '', client: uuid(), paso: 1, buscar: '' }; }
+function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], client: uuid(), paso: 1, buscar: '' }; }
 const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Lo vendido', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
 function filaVenta(cd, p) {
   const n = vendido(cd, p.id); const auto = cd.auto?.[p.id];
@@ -1609,6 +1779,7 @@ function tCierre() {
    
    ${cintaBox(cd)}
    <div class="field"><label for="cinta">Total de la cinta ($)</label><input id="cinta" data-key="t.cd.cinta" inputmode="decimal" value="${h(cd.cinta)}" placeholder="0.00" style="height:56px;font-size:22px;width:200px;max-width:100%"></div>
+   ${pagosBox(cd)}
    <div class="sticky-foot"><span class="muted">${cd.lectura ? 'Cinta leída.' : 'La foto es opcional.'}</span><button class="tbtn primary" data-act="cdPaso" data-v="2" style="margin-left:auto">Seguir: lo vendido →</button></div>`;
 
   if (cd.paso === 2) {
@@ -1628,10 +1799,12 @@ function tCierre() {
   const filas = prods.filter(p => vendido(cd, p.id) > 0); const unidades = sum(filas.map(p => vendido(cd, p.id)));
   return top + `
    <div class="vt-resumen"><div><span>Unidades vendidas</span><b>${unidades}</b></div><div><span>Productos</span><b>${filas.length}</b></div><div><span>Total de la cinta</span><b>$${(+cd.cinta || 0).toFixed(2)}</b></div></div>
+   <div class="row small" style="gap:18px"><span>Efectivo <b>${money(pNum(cd.pef))}</b></span><span>Tarjeta <b>${money(pNum(cd.pta))}</b></span><span>Por cobrar <b>${money(sum(pagosCd(cd).por_cobrar.map(x => x.monto)))}</b>${pagosCd(cd).por_cobrar.length ? ' (' + pagosCd(cd).por_cobrar.map(x => h(x.cliente)).join(', ') + ')' : ''}</span></div>
+   ${pagosFalta(cd) ? `<div class="flash warn">${h(pagosFalta(cd))}. <button class="linkbtn" data-act="cdPaso" data-v="1">Corregir</button></div>` : ''}
    ${!cd.cinta ? `<div class="flash warn">No anotó el total de la cinta. <button class="linkbtn" data-act="cdPaso" data-v="1">Agregarlo</button></div>` : ''}
    ${!filas.length ? '<div class="flash warn">No anotó ventas. Si de verdad no vendió nada hoy, puede cerrar así.</div>' : ''}
    ${filas.length ? `<div class="vt-lista vt-rev"><div class="vt-rev-h"><b>Lo que va a enviar</b><span class="muted small">Toque un producto para cambiarlo</span></div>${filas.map(p => `<button class="vt-li" data-act="cdIr" data-v="${p.id}"><span>${h(p.nombre)}</span><b>${vendido(cd, p.id)}</b></button>`).join('')}</div>` : ''}
-   <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="2">← Lo vendido</button><button class="tbtn primary" data-act="approveCd" style="margin-left:auto">${cd.correccion ? 'Guardar con mi PIN' : 'Cerrar el día con mi PIN'}</button></div>`;
+   <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="2">← Lo vendido</button><button class="tbtn primary" data-act="approveCd" style="margin-left:auto" ${pagosFalta(cd) ? 'disabled' : ''}>${cd.correccion ? 'Guardar con mi PIN' : 'Cerrar el día con mi PIN'}</button></div>`;
 }
 function tHecho() {
   const u = S.t.ultimo; const min = u ? Math.max(0, 15 - Math.floor((Date.now() - new Date(u.cerrado_en)) / 60000)) : 0;
@@ -1714,6 +1887,7 @@ async function leerCinta() {
     else {
       const L = data.lectura; cd.lectura = L; cd.auto = {};
       if (L.total != null) cd.cinta = String(L.total);
+      pagosDeLectura(cd, L);
       const ids = new Set(S.t.prods.map(p => p.id));
       for (const it of L.items || []) if (it.producto_id != null && ids.has(it.producto_id) && it.cantidad != null) cd.auto[it.producto_id] = (cd.auto[it.producto_id] || 0) + it.cantidad;
       for (const [pid, n] of Object.entries(cd.auto)) cd.vend[pid] = String(n);
@@ -1734,7 +1908,7 @@ function renderNet() { const n = $('net'); if (!n) return; n.className = 'net' +
 
 /* ---------- cola sin internet ---------- */
 function encolar(item) { S.t.queue.push(item); store.set('queue', S.t.queue); }
-async function ejecutar(item) { if (item.tipo === 'as') await subirFotoAsis(item); return q(sb.rpc(item.rpc, item.args)); }
+async function ejecutar(item) { if (item.tipo === 'as') await subirFotoAsis(item); return rpcConPagos(item.rpc, item.args); }
 async function flushQueue() {
   if (S.mode !== 'tablet' || S.t.syncing || !S.t.queue.length) return;
   S.t.syncing = true; renderNet(); let enviados = 0;
@@ -1794,6 +1968,7 @@ async function verCierre(id) {
   const L = c.cinta_lectura || null; const fotos = L?.fotos || (c.foto_cinta ? [c.foto_cinta] : []);
   const body = () => `<p class="muted" style="margin:0">${h(sucNombre(c.sucursal_id))} · ${fFecha(c.fecha)} · firmó ${h(c.firmado_por)} a las ${fHora(c.cerrado_en)}</p>
    <div class="row" style="gap:18px"><span>Total registrado: <b>$${(+c.cinta_total || 0).toFixed(2)}</b></span>${L?.total != null && Math.abs(+L.total - +c.cinta_total) > 0.009 ? `<span class="neg">La cinta leída dice $${(+L.total).toFixed(2)}</span>` : ''}</div>
+   ${pagosCierreHTML(c)}${isOwner() ? `<div><button class="btn" data-act="pcmAbrir" data-v="${c.id}">Corregir pagos</button></div>` : ''}
    ${L?.pagos?.length ? `<table><tbody>${L.pagos.map(p => `<tr><td>${h(p.forma)}${p.transacciones != null ? ` <span class="muted small">(${p.transacciones})</span>` : ''}</td><td class="r">${p.monto != null ? money(+p.monto) : '?'}</td></tr>`).join('')}</tbody></table>` : ''}
    ${L?.anulados?.length ? `<div class="small"><b>Anulados:</b> ${L.anulados.map(a => `${h(a.producto)} (${a.cantidad ?? '?'}) ${a.monto != null ? money(+a.monto) : ''}`).join(' · ')}</div>` : ''}
    ${L?.items?.length ? `<div class="small muted">${L.items.filter(i => i.producto_id != null).length} productos de inventario y ${L.items.filter(i => i.producto_id == null).length} artículos del menú leídos de la cinta.</div>` : ''}
@@ -1830,6 +2005,8 @@ function renderModal() {
   const m = S.modal; const el = $('modal'); if (!m) { el.innerHTML = ''; return; }
   if (m.tipo === 'corregir') { el.innerHTML = htmlCorregir(m); return; }
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
+  if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
+  if (m.tipo === 'cobro') { el.innerHTML = htmlCobro(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
   if (m.tipo === 'confirm') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2><p class="muted" style="margin:0">${m.texto}</p>${m.err ? `<div class="err">${h(m.err)}</div>` : ''}<div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cancelar</button><button class="btn ${m.peligro ? 'danger' : 'primary'}" data-act="mOk" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : h(m.okLabel)}</button></div></div></div>`; return; }
   el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2>
@@ -1884,7 +2061,7 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': S.view = v; S.modal = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'view': S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
@@ -1896,6 +2073,17 @@ document.addEventListener('click', async ev => {
       case 'facAprobar': await facEjecutar(() => rpc('validar_factura', { p_id: S.modal.f.id, p_aprobar: true, p_motivo: null }), 'Factura aprobada'); return;
       case 'facOk': await facConfirmar(); return;
       case 'facF': S.facF = v; break;
+      case 'pagPer': S.pag.per = v; S.pag.datos = null; break;
+      case 'pagVer': S.pag.ver = v; break;
+      case 'ctaAbrir': { const [id, acc] = v.split('|'); const cta = S.pag.datos.cuentas.find(x => x.id === +id); S.modal = { tipo: 'cobro', cta, accion: acc, con: '', ref: '', motivo: '', err: '', busy: false }; renderModal(); return; }
+      case 'ctaCon': S.modal.con = v; renderModal(); return;
+      case 'ctaOk': await guardarCobro(); return;
+      case 'pcobAdd': (S.t.cd.pcob ||= []).push({ cliente: '', monto: '' }); break;
+      case 'pcobDel': S.t.cd.pcob.splice(+v, 1); break;
+      case 'pcmAbrir': await abrirPagosCorr(v); return;
+      case 'pcmAdd': S.modal.pcob.push({ cliente: '', monto: '' }); renderModal(); return;
+      case 'pcmDel': S.modal.pcob.splice(+v, 1); renderModal(); return;
+      case 'pcmOk': await guardarPagosCorr(); return;
       case 'closeIng': {
         const items = Object.entries(S.ing.qty).filter(([, n]) => +n > 0).map(([pid, n]) => ({ producto_id: +pid, unidades: +n }));
         const comp = S.compras.find(c => c.id === +S.ing.compra); const provId = comp ? comp.proveedor_id : +S.ing.prov;
@@ -2178,19 +2366,19 @@ document.addEventListener('click', async ev => {
       case 'vtMas': { const [pid, d] = v.split('|'); const cd = S.t.cd; const n = Math.max(0, vendido(cd, pid) + +d); cd.vend[pid] = n ? String(n) : ''; refrescarVenta(pid); return; }
       case 'cdIr': { const cd = S.t.cd; cd.paso = 2; cd.buscar = tProd(+v).nombre; window.scrollTo(0, 0); break; }
       case 'cdCorregir': { const u = S.t.ultimo; if (!puedeCorregir()) { toast('Pasaron más de 15 minutos. Pida a oficina central que lo corrija.'); return; }
-        S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, client: u.client, paso: 3, correccion: true }; S.t.view = 'cierre'; break; }
+        S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, pef: u.pef || '', pta: u.pta || '', pcob: (u.pcob || []).map(x => ({ ...x })), client: u.client, paso: 3, correccion: true }; S.t.view = 'cierre'; break; }
       case 'cdConfirm': S.t.cd.confirm = true; break;
       case 'cdBack': S.t.cd.confirm = false; break;
       case 'approveCd': { const cd = S.t.cd;
         const items = () => [...new Set([...ordenCierre().map(p => p.id), ...Object.keys(cd.vend).map(Number)])].map(pid => ({ producto_id: pid, vendidos: vendido(cd, pid) }));
-        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta }; store.set('ultimo', S.t.ultimo); };
+        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pcob: (cd.pcob || []).map(x => ({ ...x })) }; store.set('ultimo', S.t.ultimo); };
         if (cd.correccion) {
           pedirFirma('Guardar corrección', async m => {
             const enCola = S.t.queue.find(x => x.tipo === 'cd' && x.args.p_client === cd.client);
-            if (enCola) { enCola.args.p_items = items(); enCola.args.p_cinta = +cd.cinta || 0; store.set('queue', S.t.queue); toast('Corrección guardada. Se enviará junto con el cierre.'); }
+            if (enCola) { enCola.args.p_items = items(); enCola.args.p_cinta = +cd.cinta || 0; enCola.args.p_pagos = pagosCd(cd); store.set('queue', S.t.queue); toast('Corrección guardada. Se enviará junto con el cierre.'); }
             else {
-              const item = { tipo: 'cc', rpc: 'corregir_cierre', args: { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_en: new Date().toISOString() } };
-              try { await q(sb.rpc('corregir_cierre', { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items() })); toast('Corrección guardada. Oficina central ya la ve.'); }
+              const item = { tipo: 'cc', rpc: 'corregir_cierre', args: { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_pagos: pagosCd(cd), p_en: new Date().toISOString() } };
+              try { await rpcConPagos('corregir_cierre', { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_pagos: pagosCd(cd) }); toast('Corrección guardada. Oficina central ya la ve.'); }
               catch (err) { if (!esRed(err)) throw err; delete item.args.p_en; encolar(item); S.t.online = false; toast('Sin internet: la corrección se enviará sola.'); }
             }
             guardarUltimo(S.t.ultimo?.firmado_por || m.user, S.t.ultimo?.cerrado_en || new Date().toISOString()); S.t.cd = null; S.t.view = 'hecho';
@@ -2198,7 +2386,7 @@ document.addEventListener('click', async ev => {
         }
         pedirFirma('Cerrar el día', async m => {
           const item = { tipo: 'cd', rpc: 'cerrar_dia', args: { p_client: cd.client, p_fecha: hoy(), p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_en: new Date().toISOString(),
-            p_items: items() }, local: { firmado_por: m.user, cerrado_en: new Date().toISOString() } };
+            p_items: items(), p_pagos: pagosCd(cd) }, local: { firmado_por: m.user, cerrado_en: new Date().toISOString() } };
           if (cd.fotos?.length) { item.args.p_foto = cd.fotos[0]; item.args.p_lectura = { ...(cd.lectura || {}), fotos: cd.fotos }; }
           try { await ejecutar(item); S.t.cerrado = item.local; }
           catch (err) { if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: el cierre quedó guardado en la tablet y se enviará solo.'); }
@@ -2218,6 +2406,7 @@ function despues(k) {
     document.querySelectorAll('[data-act="cdcat"]').forEach(c => { const ps = prods.filter(p => p.categoria_id === c.dataset.v); c.textContent = `${S.cats.find(x => x.id === c.dataset.v)?.nombre} · ${ps.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length}/${ps.length}`; }); }
   if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; facRefrescar(); }
   if (k.startsWith('ing.fac.')) facRefrescar();
+  if (k === 't.cd.pef' || k === 't.cd.pta' || k === 't.cd.cinta') { const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); }
   if (k.startsWith('oc.qty')) { const el = Object.entries(S.oc.qty).filter(([, n]) => +n > 0); const est = sum(el.map(([pid, n]) => +n * (S.costos[pid] || 0)));
     const t = $('octot'); if (t) t.textContent = `${sum(el.map(([, n]) => +n))} unidades${est ? ' · aprox. ' + money(est) : ''}`; const b = $('ocbtn'); if (b) b.disabled = !el.length; }
   if (k.startsWith('arm.qty')) { const [, , su] = k.split('.'); const t = $('armtot-' + su); if (t) t.textContent = sum(Object.values(S.arm.qty[su] || {}).map(x => +x || 0)) + ' unidades'; }
@@ -2234,6 +2423,10 @@ document.addEventListener('input', ev => {
   if (ev.target.id === 'ccmotivo') { S.modal.motivo = ev.target.value; return; }
   if (ev.target.id === 'facmotivo') { S.modal.motivo = ev.target.value; return; }
   if (ev.target.id === 'facref') { S.modal.ref = ev.target.value; return; }
+  if (ev.target.dataset.pcob) { const [i, c] = ev.target.dataset.pcob.split('|'); S.t.cd.pcob[+i][c] = ev.target.value; const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); return; }
+  if (ev.target.dataset.pcm) { S.modal[ev.target.dataset.pcm] = ev.target.value; return; }
+  if (ev.target.dataset.pcmc) { const [i, c] = ev.target.dataset.pcmc.split('|'); S.modal.pcob[+i][c] = ev.target.value; return; }
+  if (ev.target.dataset.cta) { S.modal[ev.target.dataset.cta] = ev.target.value; return; }
   if (ev.target.id === 'cccinta') { S.modal.cinta = ev.target.value; return; }
   if (ev.target.dataset.inv) { const pid = ev.target.dataset.inv; const v = ev.target.value.replace(/\D/g, '').slice(0, 5); ev.target.value = v; const I = S.inv; if (v === '') delete I.vals[pid]; else I.vals[pid] = v;
     const n = S.exist[I.suc]?.[pid] || 0; const d = v === '' ? null : +v - n; const c1 = $('invd-' + pid); if (c1) c1.innerHTML = difInv(d); const c2 = $('invv-' + pid); if (c2) c2.innerHTML = d ? moneyS(d * (S.costos[pid] || 0)) : '<span class="muted">—</span>';

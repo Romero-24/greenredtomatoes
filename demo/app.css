@@ -345,3 +345,4 @@ tr.oc-en td{background:var(--olive-soft)}
 .mer-card-f{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
 @media (max-width:640px){.mer-cards{grid-template-columns:1fr}}
 .ped-in.over,.ped .pcell input.over{border-color:var(--terra);background:#FBEDE7;color:var(--terra)}
+.pcob-row{gap:8px;flex-wrap:nowrap;margin-bottom:8px}.pcob-row input{height:48px;border:1px solid var(--line-strong);border-radius:10px;padding:0 12px;font:inherit;background:#fff}.pcob-row input:first-child{flex:2;min-width:0}.pcob-row input:nth-child(2){flex:1;min-width:90px;max-width:150px}
