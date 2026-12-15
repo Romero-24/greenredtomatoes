@@ -346,3 +346,9 @@ tr.oc-en td{background:var(--olive-soft)}
 @media (max-width:640px){.mer-cards{grid-template-columns:1fr}}
 .ped-in.over,.ped .pcell input.over{border-color:var(--terra);background:#FBEDE7;color:var(--terra)}
 .pcob-row{gap:8px;flex-wrap:nowrap;margin-bottom:8px}.pcob-row input{height:48px;border:1px solid var(--line-strong);border-radius:10px;padding:0 12px;font:inherit;background:#fff}.pcob-row input:first-child{flex:2;min-width:0}.pcob-row input:nth-child(2){flex:1;min-width:90px;max-width:150px}
+.prov-picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;max-height:56vh;overflow:auto}
+.prov-pick{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:14px 16px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;font:inherit;cursor:pointer}
+.prov-pick:hover,.prov-pick:focus-visible{border-color:var(--ink);outline:none}
+.pp-chips{display:flex;flex-wrap:wrap;gap:8px}
+.pp-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;border:1px solid var(--line-strong);border-radius:999px;background:#fff;font-size:14px}
+.pp-chip button{border:0;background:none;font-size:18px;line-height:1;cursor:pointer;color:var(--muted,#777);padding:0 4px}
