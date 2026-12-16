@@ -494,3 +494,4 @@ tr.oc-en td{background:var(--olive-soft)}
 
 .inv-foto input{flex:1;min-width:160px;max-width:240px}
 .li-prod{width:100%;min-width:180px}
+.inv-bar{position:sticky;top:var(--bar-h,76px);z-index:6;background:#FFFFFF;padding:8px 0;margin-top:-8px}

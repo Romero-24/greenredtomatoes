@@ -432,7 +432,7 @@ function vInvSuc() {
   <div class="kpis"><div class="kpi"><span class="muted">Unidades en ${h(sucNombre(I.suc))}</span><b class="num">${tot.u}</b><span class="muted">según el sistema</span></div><div class="kpi"><span class="muted">Valor al costo</span><b class="num">${money(tot.v)}</b><span class="muted">${S.ultCierre[I.suc] ? 'último cierre ' + fFecha(S.ultCierre[I.suc]) : 'sin cierres todavía'}</span></div>
    ${negativos ? `<div class="kpi bad"><span class="muted">En negativo</span><b class="num">${negativos}</b><span class="muted">productos: vendió más de lo que el sistema sabía. Cuéntelos y ajuste.</span></div>` : ''}</div>
   <section class="panel stack">
-   <div class="row" style="gap:10px;flex-wrap:wrap"><input id="invbuscar" data-buscar="inv" value="${h(I.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
+   <div class="row inv-bar" style="gap:10px;flex-wrap:wrap"><input id="invbuscar" data-buscar="inv" value="${h(I.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
     <div class="seg2" role="group" aria-label="Productos"><button data-act="invTodos" data-v="0" aria-pressed="${!I.todos}">Con existencia</button><button data-act="invTodos" data-v="1" aria-pressed="${!!I.todos}">Todo el catálogo</button></div>
     ${hayMP() ? `<div class="seg2" role="group" aria-label="Tipo de producto">${[['todo', 'Todo'], ['ret', 'Retail y cocina'], ['mp', 'Materia prima']].map(([k, t]) => `<button data-act="invGrupo" data-v="${k}" aria-pressed="${grupo === k}">${t}</button>`).join('')}</div>` : ''}</div>
    <div class="inv-foto"><b>Llenar con foto</b>
@@ -2485,6 +2485,7 @@ function posAplicar(p) {
 addEventListener('pagehide', posGuardar);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') posGuardar(); });
 function render() {
+  queueMicrotask(() => { const b = document.querySelector(".bar"); if (b) document.documentElement.style.setProperty("--bar-h", b.offsetHeight + "px"); });
   if (S.mode !== 'tablet' || (S.t.view !== 'scan' && S.t.view !== 'qr')) pararCam();
   if (S.met.charts.length && (S.mode !== 'office' || S.view !== 'metricas')) { S.met.charts.forEach(c => c.destroy()); S.met.charts = []; }
   if (S.mode !== 'tablet' || S.t.view !== 'asis' || S.t.as?.paso !== 'foto' || S.t.as?.foto) pararSelfie();
