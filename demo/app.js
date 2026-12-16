@@ -1088,35 +1088,13 @@ function vPedido() {
   const filtros = `<div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
    <div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>`;
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
-    return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}
-   <button role="tab" class="suc-tab todas" data-act="dvista" data-v="todas" aria-selected="${todas}">Ver todas juntas</button></div>`;
-  const vistaSel = `<div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Cómo ver la distribución">${[['camiones', 'Camiones'], ['suc', 'Por sucursal'], ['todas', 'Tabla completa']].map(([k, l]) => `<button data-act="dvista" data-v="${k}" aria-pressed="${S.dist.vista === k}">${l}</button>`).join('')}</div>${cam && !pasado ? '<button class="btn" data-act="llenarBase">Llenar con el pedido base</button>' : ''}</div>`;
+    return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}</div>`;
+  const vistaSel = `<div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Cómo ver la distribución">${[['camiones', 'Camiones'], ['suc', 'Por sucursal'], ['todas', 'Todas juntas']].map(([k, l]) => `<button data-act="dvista" data-v="${k}" aria-pressed="${S.dist.vista === k}">${l}</button>`).join('')}</div>${cam && !pasado ? '<button class="btn" data-act="llenarBase">Llenar con el pedido base</button>' : ''}</div>`;
   let cuerpo;
   if (cam) cuerpo = cuerpoCamiones(F, prods, pasado, bloq);
-  else if (todas) {
-    const rows = prods.map(p => {
-      const cells = S.suc.map(x => { const v = S.pedidos[F]?.[x.id]?.[p.id]; const r = R(x.id, p.id);
-        return `<td class="pcell"><span class="rr ${r > 0 ? 'has' : ''}" title="Tiene ahora">${r}R</span><input data-ped="${x.id}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(x.nombre)}" ${bloq(x.id) ? 'disabled' : ''}><span class="tt" id="tt-${x.id}-${p.id}">${v ? '= ' + (r + v) : ''}</span></td>`; }).join('');
-      const tot = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0));
-      return `<tr><td class="stick">${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td>${cells}<td class="r"><b id="tr-${p.id}" class="${!esCocina(p.id) && libreBodega(p.id, F) < 0 ? 'neg' : ''}">${tot || ''}</b><br><span class="muted small" id="bdt-${p.id}">${esCocina(p.id) ? 'cocina' : 'de ' + (libreBodega(p.id, F) + sum(S.suc.filter(z => !envioDe(z.id, F)).map(z => S.pedidos[F]?.[z.id]?.[p.id] || 0))) + ' en bodega'}</span></td></tr>`;
-    }).join('');
-    cuerpo = `
-   <div class="tbl-wrap xl ped"><table><thead><tr><th class="stick">Producto</th>${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id); return `<th class="r">${h(x.nombre)}<br><span class="muted small">${S.ultCierre[x.id] ? 'cierre ' + fFecha(S.ultCierre[x.id]) : 'sin datos todavía'}</span>${st === 'listo' || st === 'armado' ? `<br><b class="small" style="color:var(--olive)">✓ ${stT.toLowerCase()}</b>` : ''}</th>`; }).join('')}<th class="r">Total</th></tr></thead>
-   <tbody>${rows || '<tr><td colspan="9" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody>
-   <tfoot><tr class="sub"><td class="stick">Unidades a enviar</td>${S.suc.map(x => `<td class="r"><b id="tc-${x.id}">${pedidoUnidades(F, x.id) || ''}</b></td>`).join('')}<td></td></tr></tfoot></table></div>`;
-  } else {
-    const su = S.dist.suc; const [st, stT] = estadoDist(F, su); const e = envioDe(su, F); const L = listoDe(F, su); const b = bloq(su);
-    const rows = prods.map(p => { const v = S.pedidos[F]?.[su]?.[p.id]; const r = R(su, p.id);
-      return `<tr><td>${h(p.nombre)}${p.categoria_id === 'coc' ? '<br>' + receta(p) : ''}</td><td class="r"><span class="rr-big ${r > 0 ? 'has' : ''}">${r}R</span></td><td class="r" id="bd-${p.id}">${bodegaCelda(p.id, F, su)}</td><td class="r"><input class="ped-in ${!e && !esCocina(p.id) && (v || 0) > libreBodega(p.id, F, su) ? 'over' : ''}" data-ped="${su}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(sucNombre(su))}" ${b ? 'disabled' : ''}></td><td class="r"><b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></td></tr>`; }).join('');
-    const accion = e ? `<span class="muted small mono">${h(e.codigo)}</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>`
-      : L && S.listaOk ? `<span class="muted small">${L.listo_por ? 'Marcó ' + h(L.listo_por) : ''}</span>${pasado ? '' : `<button class="btn" data-act="dEditar" data-v="${su}">Volver a editar</button>`}`
-      : pasado ? '' : '';
-    cuerpo = `<div class="suc-head"><div><h3 style="margin:0"><span class="dot" style="background:${colorSuc(su)}"></span>${h(sucNombre(su))}</h3><span class="muted small">Tiene ahora (R): ${inv(su)}</span></div><span class="pill ${pills[st]}">${stT}</span></div>
-   <div class="tbl-wrap ped-suc"><table><thead><tr><th>Producto</th><th class="r">Tiene ahora</th><th class="r" title="Lo que queda libre en bodega después de lo asignado a otras sucursales y días">En bodega</th><th class="r">Enviar</th><th class="r">Va a quedar con</th></tr></thead>
-   <tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody></table></div>
-   <div class="row ped-pie"><span><b id="tc-${su}">${pedidoUnidades(F, su) || 0}</b> <span class="muted">unidades a enviar a ${h(sucNombre(su))} (todas las categorías)</span></span><div class="row" style="gap:10px;align-items:center">${accion}</div></div>`;
-  }
-  return pasos('distribucion', F) + `<section class="panel stack">${controles}${vistaSel}${cam ? '' : tabsSuc}${filtros}${cuerpo}
+  else if (todas) cuerpo = cuerpoTodas(F, prods, pasado, bloq, receta);
+  else cuerpo = cuerpoSucursal(F, prods, pasado, bloq, receta, inv);
+  return pasos('distribucion', F) + `<section class="panel stack">${controles}${vistaSel}${S.dist.vista === 'suc' ? tabsSuc : ''}${filtros}${cuerpo}
    <div id="excesos">${pasado ? '' : avisoExcesos(F)}</div>
    <div class="row" style="justify-content:space-between;align-items:center;gap:10px"><button class="btn" data-act="irArmar" data-v="${F}">Ver Armar envíos →</button>${pasado ? '' : `<div class="row" style="gap:10px;align-items:center">${DEMO ? '' : '<span class="muted small">Cuando termine todas las sucursales:</span>'}${botonListo(F)}</div>`}</div>
   </section>`;
@@ -1217,7 +1195,11 @@ function refrescarTotalesPedido(s, pid) {
   if (!esCocina(pid)) { const bd = $(`bd-${pid}`); if (bd) bd.innerHTML = bodegaCelda(+pid, F, s); const inp = document.querySelector(`[data-ped="${s}|${pid}"]`); if (inp) inp.classList.toggle('over', !envioDe(s, F) && v > libreBodega(+pid, F, s));
     if (tr) tr.classList.toggle('neg', libreBodega(+pid, F) < 0); }
   const ex = $('excesos'); if (ex) ex.innerHTML = avisoExcesos(F);
-  if (S.dist.vista === 'camiones') refrescarCamion(s, pid);
+  if (S.dist.vista !== 'todas') refrescarCamion(s, pid);
+  { const pi = document.querySelector(`[data-ped="${s}|${pid}"]`); if (pi) { pi.parentNode.classList.toggle('con', !!v); pi.closest('.ps-card')?.classList.toggle('con', !!v); } }
+  const psn = $(`psn-${s}`); if (psn) psn.textContent = camProdTxt(F, s);
+  const bar = $(`tjbar-${pid}`); if (bar) bar.innerHTML = tjBarra(F, pid);
+  const bt = $(`tjb-${pid}`); if (bt) bt.innerHTML = tjBodegaTxt(F, pid);
 }
 /* ---------- Distribución con camiones: un camión por sucursal que se llena producto por producto ---------- */
 const camMover = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1280,6 +1262,36 @@ function cuerpoCamiones(F, prods, pasado, bloq) {
     <div class="cam-grid">${camiones}</div>${det}</div></div>`;
 }
 const camLibreTxt = (F, pid) => { const n = libreBodega(pid, F); return n < 0 ? `<span class="neg">faltan ${-n} en bodega</span>` : n + ' libres en bodega de ' + camTotalDia(F, pid); };
+// Control − número + (sin cuadros): el número se puede tocar para escribirlo
+const pasoN = (su, pid, v, b, nom, grande) => `<div class="paso-n${grande ? ' grande' : ''}${v ? ' con' : ''}"><button data-act="dMenos" data-v="${su}" data-p="${pid}" aria-label="Uno menos" ${b ? 'disabled' : ''}>−</button><input data-ped="${su}|${pid}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="${h(nom)}" ${b ? 'disabled' : ''}><button data-act="dMas" data-v="${su}" data-p="${pid}" aria-label="Uno más" ${b ? 'disabled' : ''}>+</button></div>`;
+function cuerpoSucursal(F, prods, pasado, bloq, receta, inv) {
+  const su = S.dist.suc; const [st, stT] = estadoDist(F, su); const b = bloq(su); const e = envioDe(su, F);
+  const cards = prods.map(p => { const v = S.pedidos[F]?.[su]?.[p.id]; const r = R(su, p.id);
+    return `<div class="ps-card${v ? ' con' : ''}"><div class="ps-n"><b>${h(p.nombre)}</b>${p.categoria_id === 'coc' ? receta(p) : ''}</div>
+     <div class="ps-datos"><span class="ps-chip ${r > 0 ? 'has' : ''}">Tiene <b>${r}</b></span><span class="ps-chip">Bodega <b id="bd-${p.id}">${bodegaCelda(p.id, F, su)}</b></span></div>
+     ${pasoN(su, p.id, v, b, 'Enviar ' + p.nombre + ' a ' + sucNombre(su))}
+     <div class="ps-queda"><span class="muted">queda con</span> <b class="queda" id="tt-${su}-${p.id}" data-solo="1">${v ? r + v : ''}</b></div></div>`; }).join('');
+  return `<div class="ps-top"><div class="ps-camion">${camSVG(F, su)}</div>
+    <div class="ps-info"><h3 style="margin:0"><span class="dot" style="background:${colorSuc(su)}"></span>${h(sucNombre(su))}</h3>
+     <div class="ps-big"><b id="tc-${su}">${pedidoUnidades(F, su) || 0}</b> unidades · <span id="psn-${su}">${camProdTxt(F, su)}</span></div>
+     <span class="muted small">Tiene ahora: ${inv(su)}</span>
+     <div class="row" style="gap:10px;align-items:center;margin-top:8px"><span class="pill ${st === 'listo' || st === 'armado' ? 'ok' : st === 'borrador' ? 'warn' : 'neutral'}">${stT}</span>${e ? `<span class="muted small mono">${h(e.codigo)}</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>` : ''}<div id="cama-${su}" style="min-width:170px">${camAccion(F, su, pasado)}</div></div></div></div>
+   <div class="ps-grid">${cards || '<div class="muted">No hay productos en esta categoría.</div>'}</div>`;
+}
+function tjBarra(F, pid) {
+  const tot = camTotalDia(F, pid) ?? Math.max(1, sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)));
+  if (!(tot > 0)) return '';
+  return S.suc.map(x => { const n = S.pedidos[F]?.[x.id]?.[pid] || 0; return n ? `<i style="width:${Math.min(100, n / tot * 100)}%;background:${colorSuc(x.id)}" title="${h(x.nombre)}: ${n}"></i>` : ''; }).join('');
+}
+const tjBodegaTxt = (F, pid) => { const asig = sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)); const tot = camTotalDia(F, pid);
+  return tot == null ? `${asig} u · cocina` : `<span class="${asig > tot ? 'neg' : ''}">${asig} de ${tot}</span> en bodega`; };
+function cuerpoTodas(F, prods, pasado, bloq, receta) {
+  const cab = `<div class="tj-fila tj-cab"><div></div>${S.suc.map(x => { const [st] = estadoDist(F, x.id); return `<div class="tj-s"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? ' <span class="cam-ok">✓</span>' : ''}</div>`; }).join('')}</div>`;
+  const filas = prods.map(p => `<div class="tj-fila"><div class="tj-p"><b>${h(p.nombre)}</b><span class="tj-bar" id="tjbar-${p.id}">${tjBarra(F, p.id)}</span><span class="muted small" id="tjb-${p.id}">${tjBodegaTxt(F, p.id)}</span>${p.categoria_id === 'coc' ? receta(p) : ''}</div>
+    ${S.suc.map(x => { const v = S.pedidos[F]?.[x.id]?.[p.id]; const r = R(x.id, p.id); return `<div class="tj-c" style="--c:${colorSuc(x.id)}">${pasoN(x.id, p.id, v, bloq(x.id), 'Enviar ' + p.nombre + ' a ' + x.nombre)}<span class="tj-r">tiene ${r}</span></div>`; }).join('')}</div>`).join('');
+  const pie = `<div class="tj-fila tj-pie"><div><b>Unidades a enviar</b></div>${S.suc.map(x => `<div class="tj-s"><b id="tc-${x.id}">${pedidoUnidades(F, x.id) || 0}</b></div>`).join('')}</div>`;
+  return `<div class="tj-wrap"><div class="tj">${cab}${filas || '<div class="muted" style="padding:12px">No hay productos en esta categoría.</div>'}${pie}</div></div>`;
+}
 function refrescarCamion(s, pid) {
   const F = S.dist.fecha; const pasado = F < hoy() || !puedeDistribuir();
   S.suc.forEach(x => { const hh = 34 * camFrac(F, x.id); const f = $(`camf-${x.id}`); if (!f) return;
@@ -2442,13 +2454,13 @@ document.addEventListener('click', async ev => {
       case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
       case 'dProd': S.dist.prod = +v; break;
       case 'dVerCam': S.dist.ver = S.dist.ver === v ? null : v; break;
-      case 'dMas': case 'dMenos': { const F = S.dist.fecha, pid = S.dist.prod; if (pid == null || F < hoy() || !puedeDistribuir()) return;
+      case 'dMas': case 'dMenos': { const F = S.dist.fecha, pid = b.dataset.p ? +b.dataset.p : S.dist.prod; if (pid == null || F < hoy() || !puedeDistribuir()) return;
         if (envioDe(v, F) || (S.listaOk && listoDe(F, v))) return;
         const o = pedidoDe(F, v); const nv = (+o[pid] || 0) + (a === 'dMas' ? 1 : -1); if (nv < 0) return;
         if (a === 'dMas' && !esCocina(pid) && nv > libreBodega(pid, F, v)) { sacudirCamion(v); toast('Ya no queda ' + h(S.P[pid]?.nombre) + ' libre en bodega.'); return; }
         if (nv) o[pid] = nv; else delete o[pid];
         const inp = document.querySelector(`[data-ped="${v}|${pid}"]`); if (inp) inp.value = nv || '';
-        refrescarTotalesPedido(v, pid); if (a === 'dMas') cargaCamion(v); guardarLuego(F, v, pid); return; }
+        refrescarTotalesPedido(v, pid); if (a === 'dMas') { cargaCamion(v); const c = b.closest('.paso-n'); if (c && camMover()) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 }); } guardarLuego(F, v, pid); return; }
       case 'dMandar': { const F = S.dist.fecha;
         if (!S.listaOk) { toast('Falta correr el SQL 16 en Supabase.'); return; }
         const falta = Object.entries(S.pedidos[F]?.[v] || {}).filter(([pid, n]) => !esCocina(+pid) && +n > libreBodega(+pid, F, v)).map(([pid]) => h(S.P[pid]?.nombre));

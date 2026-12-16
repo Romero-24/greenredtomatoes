@@ -392,3 +392,50 @@ tr.oc-en td{background:var(--olive-soft)}
 .cam-det-l{columns:2;margin-top:8px}
 @media (max-width:820px){.cam-wrap{grid-template-columns:1fr}.cam-lista{position:static;max-height:260px}.cam-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
 @media (prefers-reduced-motion:reduce){.cam-carga,.cam-cajas,.cam-truck,.cam-mini i{transition:none}}
+/* − número + sin cuadros */
+.paso-n{display:inline-flex;align-items:center;gap:2px;background:var(--sunk);border-radius:999px;padding:3px}
+.paso-n button{width:32px;height:32px;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:18px;line-height:1;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.paso-n button:disabled{opacity:.35;cursor:default;box-shadow:none}
+.paso-n input{width:38px;border:0;background:transparent;text-align:center;font-weight:700;font-size:16px;color:var(--ink);padding:0;outline:none}
+.paso-n input:focus{background:#fff;border-radius:6px}
+.paso-n input.over{color:var(--terra)}
+.paso-n.con{background:var(--olive-soft)}
+.paso-n.grande button{width:44px;height:44px;font-size:22px}
+.paso-n.grande input{width:52px;font-size:20px}
+/* Por sucursal */
+.ps-top{display:flex;gap:18px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:14px;padding:12px 16px;background:var(--surface)}
+.ps-camion{width:230px;max-width:100%}
+.ps-camion svg{width:100%;height:auto;display:block;overflow:visible}
+.ps-info{flex:1;min-width:220px}
+.ps-info .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+.ps-big{font-size:15px;margin:4px 0}
+.ps-big b{font-size:24px;color:var(--ink)}
+.ps-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.ps-card{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface);display:flex;flex-direction:column;gap:8px;transition:border-color .2s,background .2s}
+.ps-card.con{border-color:var(--olive);background:#FAFBF6}
+.ps-n b{font-size:15px}
+.ps-n .receta{margin-top:6px;width:100%}
+.ps-datos{display:flex;gap:6px;flex-wrap:wrap}
+.ps-chip{font-size:12px;background:var(--sunk);color:var(--muted);border-radius:999px;padding:3px 10px}
+.ps-chip.has b{color:var(--terra)}
+.ps-chip b{color:var(--ink)}
+.ps-queda{font-size:13px;min-height:18px}
+.ps-card .paso-n{align-self:flex-start}
+/* Todas juntas */
+.tj-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.tj{min-width:980px}
+.tj-fila{display:grid;grid-template-columns:minmax(190px,1.4fr) repeat(7,minmax(104px,1fr));align-items:center;border-bottom:1px solid var(--line)}
+.tj-fila>*{padding:8px 6px}
+.tj-cab{position:sticky;top:0;background:var(--surface);z-index:1;font-size:13px;font-weight:600}
+.tj-s{text-align:center;white-space:nowrap}
+.tj-s .dot,.tj-p .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
+.tj-p{display:flex;flex-direction:column;gap:4px;padding-left:12px!important;position:sticky;left:0;background:var(--surface);z-index:1}
+.tj-bar{display:flex;height:8px;border-radius:4px;background:var(--sunk);overflow:hidden}
+.tj-bar i{display:block;height:100%;transition:width .3s}
+.tj-c{display:flex;flex-direction:column;align-items:center;gap:2px}
+.tj-c .paso-n button{width:28px;height:28px;font-size:16px}
+.tj-c .paso-n input{width:30px;font-size:15px}
+.tj-c .paso-n.con{background:color-mix(in srgb,var(--c) 22%,#fff)}
+.tj-r{font-size:11px;color:var(--muted)}
+.tj-pie{border-bottom:0;background:var(--sunk)}
+.tj-pie b{font-size:16px}
