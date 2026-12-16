@@ -112,6 +112,9 @@ const S = {
 const isOwner = () => S.perfil?.rol === 'duena';
 const sucNombre = id => (S.sucTodas || S.suc).find(s => s.id === id)?.nombre || id;
 const activos = () => S.prods.filter(p => p.activo);
+// Materia prima (SQL 31): se cuenta aparte, no en el cierre diario de la tablet
+const esMP = p => !!S.cats.find(c => c.id === p?.categoria_id)?.materia_prima;
+const hayMP = () => S.cats.some(c => c.materia_prima);
 
 /* =================== arranque y sesión =================== */
 // QR con enlace (?envio=ENV-0123): al escanearlo con la cámara normal de la tablet abre la app directo en la recepción.
@@ -418,7 +421,8 @@ function vMermas() {
 function vInvSuc() {
   const I = S.inv; if (!I.suc) I.suc = S.suc[0]?.id;
   const ex = S.exist[I.suc] || {}; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
-  const prods = S.prods.filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
+  const grupo = hayMP() ? (I.grupo || 'todo') : 'todo';
+  const prods = S.prods.filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
     .sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre));
   const tot = Object.entries(ex).reduce((a, [pid, n]) => ({ u: a.u + Math.max(0, n), v: a.v + Math.max(0, n) * (S.costos[pid] || 0) }), { u: 0, v: 0 });
   const nCambios = Object.values(I.vals).filter(v => v !== '').length;
@@ -429,7 +433,13 @@ function vInvSuc() {
    ${negativos ? `<div class="kpi bad"><span class="muted">En negativo</span><b class="num">${negativos}</b><span class="muted">productos: vendió más de lo que el sistema sabía. Cuéntelos y ajuste.</span></div>` : ''}</div>
   <section class="panel stack">
    <div class="row" style="gap:10px;flex-wrap:wrap"><input id="invbuscar" data-buscar="inv" value="${h(I.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
-    <div class="seg2" role="group" aria-label="Productos"><button data-act="invTodos" data-v="0" aria-pressed="${!I.todos}">Con existencia</button><button data-act="invTodos" data-v="1" aria-pressed="${!!I.todos}">Todo el catálogo</button></div></div>
+    <div class="seg2" role="group" aria-label="Productos"><button data-act="invTodos" data-v="0" aria-pressed="${!I.todos}">Con existencia</button><button data-act="invTodos" data-v="1" aria-pressed="${!!I.todos}">Todo el catálogo</button></div>
+    ${hayMP() ? `<div class="seg2" role="group" aria-label="Tipo de producto">${[['todo', 'Todo'], ['ret', 'Retail y cocina'], ['mp', 'Materia prima']].map(([k, t]) => `<button data-act="invGrupo" data-v="${k}" aria-pressed="${grupo === k}">${t}</button>`).join('')}</div>` : ''}</div>
+   <div class="inv-foto"><div><b>Llenar con foto</b><span class="muted small">Tome o suba foto de la hoja de inventario (o de la pantalla del Excel) y la app pone lo contado de ${h(sucNombre(I.suc))}.</span></div>
+    <input id="invcolumna" data-key="inv.columna" value="${h(I.columna || '')}" placeholder="Columna a leer (opcional): ej. Invent final" aria-label="Columna a leer" autocomplete="off">
+    <div class="row" style="gap:8px;flex-wrap:nowrap"><label class="btn primary ing-lista-btn" for="invfotocam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="invfoto">Subir foto</label></div>
+    <input type="file" id="invfotocam" accept="image/*" capture="environment" hidden><input type="file" id="invfoto" accept="image/*" multiple hidden></div>
+   ${I.suc === 'soho' && grupo !== 'ret' && hayMP() ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b> (ahí está la cocina). Cárguela en Cascadas.</div>' : ''}
    <div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Sistema</th><th class="r">Contado</th><th class="r">Diferencia</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
     ${prods.map(p => { const n = ex[p.id] || 0; const v = I.vals[p.id] ?? ''; const d = v === '' ? null : +v - n;
       return `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td><td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td>${isOwner() ? `<td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
@@ -565,9 +575,9 @@ function refrescarCarro(pid) {
 }
 // Llenar el ingreso con la foto de una lista en papel: se lee con Claude, se revisa y se pone en el carrito
 const CARRO_FOTO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:4px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
-async function leerLista(files) {
+async function leerLista(files, destino = 'ing') {
   files = files.slice(0, 4);
-  const m = S.modal = { tipo: 'lista', leyendo: true, err: '', fotos: [], items: [], obs: '' }; renderModal();
+  const m = S.modal = { tipo: 'lista', destino, suc: S.inv.suc, leyendo: true, err: '', fotos: [], items: [], obs: '' }; renderModal();
   try {
     const rutas = [];
     for (const f of files) {
@@ -576,12 +586,12 @@ async function leerLista(files) {
       const { error } = await sb.storage.from('facturas').upload(path, b64aBlob(c.data), { contentType: 'image/jpeg', upsert: false });
       if (error) throw error; rutas.push(path);
     }
-    const { data, error } = await sb.functions.invoke('leer-lista', { body: { fotos: rutas, proveedor_id: ingProv() || null } });
+    const { data, error } = await sb.functions.invoke('leer-lista', { body: destino === 'inv' ? { fotos: rutas, modo: 'conteo', columna: S.inv.columna || '', categorias: S.cats.filter(c => c.materia_prima).map(c => c.id) } : { fotos: rutas, proveedor_id: ingProv() || null } });
     if (error) throw error;
     if (data?.error) m.err = data.error;
     else if (!data?.lectura?.legible) m.err = 'No se pudo leer una lista de productos en la foto. Tómela otra vez, de frente y con buena luz.';
     else {
-      m.items = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && +it.cantidad > 0 }));
+      m.items = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0 || (destino === 'inv' && +it.cantidad === 0)).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && it.cantidad != null && (+it.cantidad > 0 || destino === 'inv') }));
       m.obs = data.lectura.observaciones || '';
       if (!m.items.length) m.err = 'La lista no tiene productos con cantidad.';
     }
@@ -626,18 +636,25 @@ async function eeGuardar(k) {
 function htmlLista(m) {
   const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la lista"></div>`).join('')}</div>` : '';
   const opts = pid => '<option value="">— No está / elegir —</option>' + activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+pid === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('');
-  const n = m.items.filter(it => it.usar && it.pid && +it.cant > 0).length;
+  const vale = it => it.usar && it.pid && it.cant !== '' && (m.destino === 'inv' ? +it.cant >= 0 : +it.cant > 0);
+  const n = m.items.filter(vale).length;
   const cuerpo = m.leyendo ? '<div class="flash warn">Leyendo la lista… tarda unos segundos.</div>'
     : m.err ? `<div class="err">${h(m.err)}</div>`
     : `<p class="muted small" style="margin:0">Revise que cada línea sea el producto correcto. Lo que no reconoció, elíjalo o déjelo sin marcar.</p>
      <div class="tbl-wrap lista-tbl"><table><thead><tr><th></th><th>En la lista dice</th><th>Producto</th><th class="r">Cantidad</th></tr></thead><tbody>
      ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><select data-li="pid|${i}" aria-label="Producto para ${h(it.texto)}">${opts(it.pid)}</select></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
      </tbody></table></div>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
-  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Lista en papel"><h2>Lista en papel</h2>${fotos}${cuerpo}
-   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>Poner ${n} en el carrito</button>` : ''}</div></div></div>`;
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${m.destino === 'inv' ? 'Inventario con foto' : 'Lista en papel'}"><h2>${m.destino === 'inv' ? 'Inventario de ' + h(sucNombre(m.suc)) + ' con foto' : 'Lista en papel'}</h2>${fotos}${cuerpo}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>${m.destino === 'inv' ? `Poner ${n} en Contado` : `Poner ${n} en el carrito`}</button>` : ''}</div></div></div>`;
 }
 function listaPoner() {
   const m = S.modal; let n = 0;
+  if (m.destino === 'inv') {
+    if (S.inv.suc !== m.suc) { S.inv.suc = m.suc; S.inv.vals = {}; }
+    for (const it of m.items) if (it.usar && it.pid && it.cant !== '' && +it.cant >= 0) { S.inv.vals[it.pid] = String(Math.round(+it.cant)); n++; }
+    S.inv.todos = true; S.inv.buscar = ''; if (m.items.some(it => it.usar && esMP(S.P[it.pid]))) S.inv.grupo = S.inv.grupo === 'ret' ? 'todo' : S.inv.grupo;
+    S.modal = null; render(); toast(n + (n === 1 ? ' producto quedó' : ' productos quedaron') + ' en Contado. Revise y guarde el ajuste.'); return;
+  }
   for (const it of m.items) if (it.usar && it.pid && +it.cant > 0) { S.ing.qty[it.pid] = String(Math.round(+it.cant)); n++; }
   S.modal = null; render(); toast(n + (n === 1 ? ' producto quedó' : ' productos quedaron') + ' en el carrito. Revise contra lo que llegó.');
   setTimeout(() => $('ingcarro')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
@@ -2167,7 +2184,7 @@ const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLow
 const vendido = (cd, pid) => +cd.vend[pid] || 0;
 const sinProductos = () => !(S.t.relevantes && S.t.relevantes.length);
 function ordenCierre() { const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i])); const cd = S.t.cd || {};
-  const base = S.t.prods.filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || cd.vend?.[p.id] !== undefined);
+  const base = S.t.prods.filter(p => !esMP(p)).filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || cd.vend?.[p.id] !== undefined);
   return base.slice().sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre)); }
 function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], client: uuid(), paso: 1, buscar: '' }; }
 const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Lo vendido', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
@@ -2195,7 +2212,7 @@ function tCierre() {
    <div class="sticky-foot"><span class="muted">${cd.lectura ? 'Cinta leída.' : DEMO ? '' : 'La foto es opcional.'}</span><button class="tbtn primary" data-act="cdPaso" data-v="2" style="margin-left:auto">Seguir: lo vendido →</button></div>`;
 
   if (cd.paso === 2) {
-    const otros = S.t.prods.filter(x => !prods.some(y => y.id === x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre));
+    const otros = S.t.prods.filter(x => !esMP(x) && !prods.some(y => y.id === x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre));
     const agregar = otros.length ? `<select id="cdagregar" class="vt-add" aria-label="Agregar otro producto"><option value="">+ Agregar otro producto que vendió…</option>${otros.map(x => `<option value="${x.id}">${h(x.nombre)}</option>`).join('')}</select>` : '';
     const lista = cd.buscar ? prods.filter(p => norm(p.nombre).includes(norm(cd.buscar))) : prods;
     const grupos = S.cats.map(c => ({ c, ps: lista.filter(p => p.categoria_id === c.id) })).filter(g => g.ps.length);
@@ -2502,6 +2519,7 @@ document.addEventListener('click', async ev => {
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'listaPoner': listaPoner(); return;
+      case 'invGrupo': S.inv.grupo = v; break;
       case 'ingQuitar': delete S.ing.qty[v]; break;
       case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
       case 'facLeer': await facLeer(); return;
@@ -2934,6 +2952,7 @@ document.addEventListener('change', async ev => {
   if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
+  if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
     if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { it.pid = ev.target.value; if (it.pid && +it.cant > 0) it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');

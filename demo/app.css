@@ -489,3 +489,7 @@ tr.oc-en td{background:var(--olive-soft)}
 .ee-res{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;margin-top:6px;max-height:220px;overflow:auto;background:var(--surface)}
 .ee-op{text-align:left;padding:9px 12px;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer;font:inherit}
 .ee-op:hover,.ee-op:focus-visible{background:var(--olive-soft)}
+/* Inventario: llenar con foto */
+.inv-foto{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px dashed var(--line);border-radius:14px;padding:10px 14px}
+.inv-foto>div:first-child{display:flex;flex-direction:column;flex:1;min-width:200px}
+.inv-foto input{flex:1;min-width:200px;max-width:300px}
