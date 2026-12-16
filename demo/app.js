@@ -808,7 +808,8 @@ function vFacturas() {
 }
 async function facAbrir(id) {
   const f = S.facturas.find(x => x.id === id); if (!f) return;
-  S.modal = { tipo: 'factura', f, accion: null, con: '', ref: '', motivo: '', err: '', busy: false, urls: null }; renderModal();
+  S.modal = { tipo: 'factura', f, accion: null, con: '', ref: '', motivo: '', err: '', busy: false, urls: null, ing: null, quitar: false }; renderModal();
+  sb.from('ingreso_items').select('producto_id, unidades').eq('ingreso_id', f.ingreso_id).then(r => { if (S.modal?.f?.id === id && !r.error) { S.modal.ing = r.data || []; renderModal(); } });
   const urls = await Promise.all((f.fotos || []).map(p => sb.storage.from('facturas').createSignedUrl(p, 600).then(r => r.data?.signedUrl).catch(() => null)));
   if (S.modal?.f?.id === id) { S.modal.urls = urls; renderModal(); }
 }
@@ -816,11 +817,12 @@ function htmlFactura(m) {
   const f = m.f, est = facEstado(f), own = isOwner(), L = f.lectura;
   const dif = (f.diferencias || []).map(d => d.tipo === 'cantidad' ? `${h(d.producto)}: factura ${d.factura}, contado ${d.recibido}` : d.tipo === 'sin_identificar' ? `Sin identificar: ${h(d.texto)}${d.factura != null ? ' (' + d.factura + ')' : ''}` : h(d.texto));
   const puedePagar = ['por_pagar', 'por_confirmar'].includes(f.estado_pago) && f.validacion !== 'rechazada';
+  const ingTxt = m.ing?.length ? `${m.ing.length} ${m.ing.length === 1 ? 'producto' : 'productos'} · ${sum(m.ing.map(i => i.unidades))} u` : '';
   const form = m.accion === 'pagar' ? `<div class="stack" style="gap:10px">
       ${f.forma_pago === 'credito' ? `<div class="field"><label>¿Cómo se pagó?</label><div class="chips">${['efectivo', 'transferencia'].map(k => `<button class="chip" data-act="facCon" data-v="${k}" aria-pressed="${m.con === k}">${FORMA[k]}</button>`).join('')}</div></div>` : ''}
       ${m.con === 'transferencia' ? `<div class="field" style="max-width:280px"><label for="facref">Referencia de la transferencia</label><input id="facref" value="${h(m.ref || f.referencia || '')}" autocomplete="off"></div>` : ''}
       <div><button class="btn primary" data-act="facOk" ${m.busy ? 'disabled' : ''}>Confirmar pago de ${money(+f.total)}</button></div></div>`
-    : m.accion === 'rechazar' || m.accion === 'anular' ? `<div class="stack" style="gap:10px"><div class="field"><label for="facmotivo">Motivo</label><input id="facmotivo" value="${h(m.motivo)}" autocomplete="off"></div>
+    : m.accion === 'rechazar' || m.accion === 'anular' ? `<div class="stack" style="gap:10px"><div class="field"><label for="facmotivo">Motivo</label><input id="facmotivo" value="${h(m.motivo)}" autocomplete="off"></div>${m.accion === 'anular' && ingTxt ? `<label class="row" style="gap:8px;align-items:center"><input type="checkbox" id="facquitar" ${m.quitar ? 'checked' : ''}> Quitar también de bodega lo que entró (${ingTxt})</label>` : ''}
       <div><button class="btn ${m.accion === 'anular' ? 'danger' : 'primary'}" data-act="facOk" ${m.busy ? 'disabled' : ''}>${m.accion === 'anular' ? 'Anular factura' : 'Rechazar factura'}</button></div></div>` : '';
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Factura"><div class="row" style="justify-content:space-between"><h2>Factura ${h(f.numero || 'sin número')}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>
    <p class="muted" style="margin:0">${h(f.proveedores?.nombre)} · ${f.fecha_factura ? fFecha(f.fecha_factura) : 'sin fecha'} · subió ${h(f.creada_por)} el ${fCuando(f.creada_en)}</p>
@@ -830,6 +832,7 @@ function htmlFactura(m) {
     ${f.estado_pago === 'pagada' ? `<span>Pagada${f.pagada_con ? ' en ' + FORMA[f.pagada_con].toLowerCase() : ''}${f.referencia ? ' · ref. ' + h(f.referencia) : ''} · ${h(f.pagada_por || '')} ${f.pagada_en ? fCuando(f.pagada_en) : ''}</span>` : f.referencia ? `<span>Referencia: ${h(f.referencia)}</span>` : ''}
     ${f.validada_por ? `<span>${f.validacion === 'aprobada' ? 'Aprobó' : 'Rechazó'} ${h(f.validada_por)} · ${fCuando(f.validada_en)}${f.motivo_rechazo ? ' · ' + h(f.motivo_rechazo) : ''}</span>` : ''}
     ${f.estado_pago === 'anulada' ? `<span class="neg">Anuló ${h(f.anulada_por)} · ${fCuando(f.anulada_en)} · ${h(f.motivo_anulacion)}</span>` : ''}
+    ${f.estado_pago === 'anulada' && ingTxt ? `<span class="row" style="gap:10px;align-items:center">Lo que entró sigue en bodega (${ingTxt}) <button class="btn danger" data-act="facQuitar" ${m.busy ? 'disabled' : ''}>Quitar de bodega</button></span>` : ''}
    </div>
    ${dif.length ? `<div class="flash warn small"><b>No cuadra con lo contado:</b><br>${dif.join('<br>')}</div>` : L ? '<div class="flash ok small">La factura cuadra con lo contado.</div>' : ''}
    ${L?.items?.length ? `<details><summary class="small">${L.items.length} líneas leídas de la factura</summary><table class="small"><tbody>${L.items.map(i => `<tr><td>${h(i.texto)}</td><td class="r">${i.cantidad ?? '?'}</td><td class="r">${i.monto != null ? money(+i.monto) : ''}</td></tr>`).join('')}</tbody></table>${L.observaciones ? `<p class="muted small">${notaCorta(L.observaciones)}</p>` : ''}</details>` : ''}
@@ -846,7 +849,7 @@ function htmlFactura(m) {
 }
 async function facEjecutar(fn, ok) {
   const m = S.modal; m.busy = true; m.err = ''; renderModal();
-  try { await fn(); S.modal = null; renderModal(); toast(ok); await cargarOficina(); render(); }
+  try { await fn(); S.modal = null; renderModal(); toast(typeof ok === 'function' ? ok() : ok); await cargarOficina(); render(); }
   catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
 }
 async function facConfirmar() {
@@ -856,7 +859,11 @@ async function facConfirmar() {
     return facEjecutar(() => rpc('pagar_factura', { p_id: id, p_con: m.con, p_referencia: m.con === 'transferencia' ? (m.ref || m.f.referencia || '').trim() || null : null }), 'Factura pagada');
   }
   if (m.accion === 'rechazar') return facEjecutar(() => rpc('validar_factura', { p_id: id, p_aprobar: false, p_motivo: m.motivo }), 'Factura rechazada');
-  if (m.accion === 'anular') return facEjecutar(() => rpc('anular_factura', { p_id: id, p_motivo: m.motivo }), 'Factura anulada');
+  if (m.accion === 'anular') return facEjecutar(async () => { await rpc('anular_factura', { p_id: id, p_motivo: m.motivo }); if (m.quitar && m.ing?.length) m.neg = await facQuitarRpc(id); }, () => m.quitar && m.ing?.length ? 'Factura anulada y quitada de bodega.' + (m.neg || '') : 'Factura anulada');
+}
+async function facQuitarRpc(id) {
+  try { const r = await rpc('quitar_ingreso_factura', { p_id: id }); return /negativo/.test(r || '') ? ' Quedó en negativo en bodega: ' + r.split('en negativo: ')[1] : ''; }
+  catch (e) { throw /quitar_ingreso_factura|function|404/i.test(errMsg(e)) && !/anule|quitó/.test(errMsg(e)) ? new Error('Falta correr el SQL 32 en Supabase.') : e; }
 }
 
 /* ---------- pagos: cierre de sucursal, cuentas por cobrar y resumen ---------- */
@@ -2526,6 +2533,7 @@ document.addEventListener('click', async ev => {
       case 'facLeer': await facLeer(); return;
       case 'facForma': S.ing.fac.forma = v; break;
       case 'facVer': await facAbrir(+v); return;
+      case 'facQuitar': { const m = S.modal; confirmar('Quitar de bodega', `Se quitan de bodega los productos que entraron con la factura <b>${h(m.f.numero || 'sin número')}</b>.`, 'Quitar de bodega', async () => { const neg = await facQuitarRpc(m.f.id); toast('Quitado de bodega.' + neg); await cargarOficina(); }, true); return; }
       case 'facAccion': S.modal.accion = S.modal.accion === v ? null : v; S.modal.err = ''; if (v === 'pagar') S.modal.con = S.modal.f.forma_pago === 'transferencia' ? 'transferencia' : (S.modal.f.forma_pago === 'efectivo' ? 'efectivo' : ''); renderModal(); return;
       case 'facCon': S.modal.con = v; renderModal(); return;
       case 'facAprobar': await facEjecutar(() => rpc('validar_factura', { p_id: S.modal.f.id, p_aprobar: true, p_motivo: null }), 'Factura aprobada'); return;
@@ -2928,7 +2936,8 @@ document.addEventListener('input', ev => {
     const el = $(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return;
   }
   if (ev.target.id === 'ccmotivo') { S.modal.motivo = ev.target.value; return; }
-  if (ev.target.id === 'facmotivo') { S.modal.motivo = ev.target.value; return; }
+  if (ev.target.id === 'facmotivo') { S.modal.motivo = ev.target.value; if (/duplic/i.test(ev.target.value) && S.modal.ing?.length && !S.modal.quitarTocado) { S.modal.quitar = true; renderModal(); } return; }
+  if (ev.target.id === 'facquitar') { S.modal.quitar = ev.target.checked; S.modal.quitarTocado = true; return; }
   if (ev.target.id === 'facref') { S.modal.ref = ev.target.value; return; }
   if (ev.target.dataset.pcob) { const [i, c] = ev.target.dataset.pcob.split('|'); S.t.cd.pcob[+i][c] = ev.target.value; const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); return; }
   if (ev.target.dataset.pcm) { S.modal[ev.target.dataset.pcm] = ev.target.value; return; }
