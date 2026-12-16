@@ -471,3 +471,8 @@ tr.oc-en td{background:var(--olive-soft)}
 .nota-mas{display:inline}.nota-mas summary{list-style:none}.nota-mas summary::-webkit-details-marker{display:none}
 .nota-mas summary{display:inline;cursor:pointer}.nota-mas summary b{text-decoration:underline;color:var(--ink);font-weight:600}
 .nota-mas[open] summary b{display:none}
+/* Distribución editable: lo ya enviado y los botones de registro */
+.cam-env{flex-basis:100%;font-weight:400}
+.cam-reg{gap:6px;flex-direction:column;align-items:stretch;margin-top:6px}
+.cam-reg .cam-btn{width:100%;margin:0;padding-left:8px;padding-right:8px}
+.cam-h{flex-wrap:wrap}
