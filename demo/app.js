@@ -842,10 +842,41 @@ function htmlFactura(m) {
      ${own && f.validacion !== 'aprobada' ? `<button class="btn primary" data-act="facAprobar" ${m.busy ? 'disabled' : ''}>Aprobar</button>` : ''}
      ${own && f.validacion !== 'rechazada' ? `<button class="btn" data-act="facAccion" data-v="rechazar" aria-pressed="${m.accion === 'rechazar'}">Rechazar</button>` : ''}
      ${puedePagar ? `<button class="btn" data-act="facAccion" data-v="pagar" aria-pressed="${m.accion === 'pagar'}">Marcar pagada</button>` : ''}
+     ${m.ing ? `<button class="btn" data-act="eiAbrir">Editar productos</button>` : ''}
      <button class="btn" data-act="facAccion" data-v="anular" aria-pressed="${m.accion === 'anular'}">Anular</button></div>` : ''}
    ${form}
    ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
   </div></div>`;
+}
+// Editar el ingreso de una factura: agregar lo que faltó, corregir o quitar (SQL 33)
+function eiAbrir() {
+  const f = S.modal.f; const orig = Object.fromEntries((S.modal.ing || []).map(i => [i.producto_id, i.unidades]));
+  const fac = {}; (f.lectura?.items || []).forEach(i => { if (i.producto_id != null && i.cantidad != null) fac[i.producto_id] = (fac[i.producto_id] || 0) + +i.cantidad; });
+  S.modal = { tipo: 'edIng', f, orig, q: { ...orig }, fac, nuevos: [], buscar: '', busy: false, err: '' }; renderModal();
+}
+function htmlEdIng(m) {
+  const pids = [...new Set([...Object.keys(m.orig), ...Object.keys(m.fac), ...m.nuevos.map(String)])].map(Number)
+    .sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''));
+  const cambios = pids.filter(p => (+m.q[p] || 0) !== (m.orig[p] || 0)).length;
+  const faltan = pids.some(p => m.fac[p] != null && (+m.q[p] || 0) !== m.fac[p]);
+  const bq = norm(m.buscar); const res = bq ? activos().filter(p => norm(p.nombre).includes(bq) && !pids.includes(p.id)).slice(0, 8) : [];
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Editar productos del ingreso"><h2>Editar productos · Factura ${h(m.f.numero || 'sin número')}</h2>
+   ${faltan ? '<div class="row"><button class="btn" data-act="eiFactura">Poner lo que dice la factura</button></div>' : ''}
+   <div class="ee-lista">${pids.map(p => { const v = +m.q[p] || 0; const dif = v !== (m.orig[p] || 0);
+     return `<div class="ee-fila${dif ? ' dif' : ''}"><span>${h(S.P[p]?.nombre || 'Producto ' + p)}${m.fac[p] != null ? ` <small class="muted">factura ${m.fac[p]}</small>` : ''}${dif ? ` <small class="muted">antes ${m.orig[p] || 0}</small>` : ''}</span>
+       <div class="paso-n${v ? ' con' : ''}"><button data-act="eiMenos" data-v="${p}" aria-label="Uno menos">−</button><input data-ei="${p}" inputmode="numeric" value="${v}" aria-label="Cantidad de ${h(S.P[p]?.nombre || '')}"><button data-act="eiMas" data-v="${p}" aria-label="Uno más">+</button></div></div>`; }).join('')}</div>
+   <div class="ee-add"><input id="eibus" data-eibus="1" value="${h(m.buscar)}" placeholder="+ Agregar producto…" autocomplete="off" aria-label="Buscar producto para agregar">
+    ${bq ? `<div class="ee-res">${res.length ? res.map(p => `<button class="ee-op" data-act="eiAdd" data-v="${p.id}">${h(p.nombre)}</button>`).join('') : '<span class="muted small">No hay productos con ese nombre.</span>'}</div>` : ''}</div>
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="eiVolver">Volver</button><button class="btn primary" data-act="eiGuardar" ${cambios && !m.busy ? '' : 'disabled'}>${m.busy ? 'Guardando…' : cambios ? `Guardar ${cambios} cambio${cambios === 1 ? '' : 's'}` : 'Sin cambios'}</button></div></div></div>`;
+}
+async function eiGuardar() {
+  const m = S.modal; if (m.busy) return;
+  const items = Object.keys({ ...m.orig, ...m.q }).map(p => ({ producto_id: +p, cantidad: +m.q[p] || 0 })).filter(i => i.cantidad !== (m.orig[i.producto_id] || 0));
+  m.busy = true; m.err = ''; renderModal();
+  try { const r = await rpc('editar_ingreso', { p_ingreso: m.f.ingreso_id, p_items: items }); toast('Ingreso corregido.' + (/negativo/.test(r || '') ? ' Quedó en negativo en bodega: ' + r.split('en negativo: ')[1] : ''));
+    await cargarOficina(); render(); await facAbrir(m.f.id); }
+  catch (e) { m.busy = false; m.err = /editar_ingreso|function|404/i.test(errMsg(e)) && !/anulada/.test(errMsg(e)) ? 'Falta correr el SQL 33 en Supabase.' : errMsg(e); if (S.modal === m) renderModal(); }
 }
 async function facEjecutar(fn, ok) {
   const m = S.modal; m.busy = true; m.err = ''; renderModal();
@@ -2445,6 +2476,7 @@ function renderModal() {
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
   if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
   if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
+  if (m.tipo === 'edIng') { el.innerHTML = htmlEdIng(m); return; }
   if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
   if (m.tipo === 'cobro') { el.innerHTML = htmlCobro(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
@@ -2661,6 +2693,12 @@ document.addEventListener('click', async ev => {
         const inp = document.querySelector(`[data-ped="${v}|${pid}"]`); if (inp) inp.value = nv || '';
         refrescarTotalesPedido(v, pid); if (a === 'dMas') { cargaCamion(v); const c = b.closest('.paso-n'); if (c && camMover()) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 }); } guardarLuego(F, v, pid); return; }
       case 'dEdEnv': abrirEdEnv(v); return;
+      case 'eiAbrir': eiAbrir(); return;
+      case 'eiVolver': await facAbrir(S.modal.f.id); return;
+      case 'eiGuardar': await eiGuardar(); return;
+      case 'eiFactura': { const m = S.modal; for (const p in m.fac) m.q[p] = Math.round(m.fac[p]); renderModal(); return; }
+      case 'eiMas': case 'eiMenos': { const m = S.modal; m.q[v] = Math.max(0, (+m.q[v] || 0) + (a === 'eiMas' ? 1 : -1)); renderModal(); return; }
+      case 'eiAdd': { const m = S.modal; m.nuevos.push(+v); m.q[v] = 1; m.buscar = ''; renderModal(); const el = document.querySelector(`[data-ei="${v}"]`); el?.focus(); el?.select(); el?.closest('.ee-fila')?.scrollIntoView({ block: 'nearest' }); return; }
       case 'eeMas': case 'eeMenos': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; E.q[p] = Math.max(0, (+E.q[p] || 0) + (a === 'eeMas' ? 1 : -1)); renderModal(); return; }
       case 'eeGuardar': await eeGuardar(v); return;
       case 'eeAdd': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; (E.nuevos ||= []).push(+p); E.q[p] = 1; E.buscar = ''; renderModal();
@@ -2926,6 +2964,7 @@ function despues(k) {
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
+  if (ev.target.dataset?.eibus != null && S.modal?.tipo === 'edIng') { const pos = ev.target.selectionStart; S.modal.buscar = ev.target.value; renderModal(); const el = $('eibus'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
   if (ev.target.dataset?.eebus != null && S.modal?.tipo === 'edEnv') { const k = ev.target.dataset.eebus; const E = S.modal.envs[+k]; if (!E) return; const pos = ev.target.selectionStart;
     E.buscar = ev.target.value; renderModal(); const el = $('eebus-' + k); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
   if (ev.target.dataset.buscar) {
@@ -2961,6 +3000,7 @@ document.addEventListener('change', async ev => {
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
   if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
+  if (ev.target.dataset?.ei && S.modal?.tipo === 'edIng') { S.modal.q[ev.target.dataset.ei] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
