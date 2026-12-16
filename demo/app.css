@@ -356,3 +356,39 @@ tr.oc-en td{background:var(--olive-soft)}
 .money-big{display:flex;align-items:center;gap:8px;max-width:280px}
 .money-big span{font-size:28px;font-weight:600}
 .money-big input{height:64px;font-size:28px;width:100%;border:1px solid var(--line-strong);border-radius:12px;padding:0 14px;font-family:inherit;background:#fff}
+/* Distribución con camiones */
+.cam-wrap{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;align-items:start}
+.cam-lista{border:1px solid var(--line);border-radius:12px;background:var(--surface);max-height:620px;overflow:auto;position:sticky;top:12px}
+.cam-it{display:flex;width:100%;align-items:center;gap:8px;padding:10px 12px;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left;font-size:14px;color:var(--text);cursor:pointer}
+.cam-it[aria-pressed="true"]{background:var(--ink);color:#fff}
+.cam-it[aria-pressed="true"] .cam-pc{color:#fff}
+.cam-pn{flex:1;min-width:0}
+.cam-mini{display:block;height:4px;border-radius:2px;background:var(--sunk);overflow:hidden;margin-top:4px}
+.cam-mini i{display:block;height:100%;background:var(--olive);transition:width .25s}
+.cam-pc{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.cam-prod{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.cam-prod b{font-size:17px}
+.cam-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.camion{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--surface);overflow:hidden;color:var(--text)}
+.camion[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.cam-h{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:30px;font-size:14px}
+.cam-h .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.cam-h b{color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cam-ok{font-size:12px;font-weight:600;color:var(--olive);white-space:nowrap}
+.cam-btn{width:100%;margin-top:8px;padding:8px 6px;font-size:12px;white-space:nowrap}
+.cam-svg{display:block;width:100%;border:0;background:transparent;padding:4px 0;cursor:pointer}
+.cam-svg svg{width:100%;height:auto;display:block;overflow:visible}
+.cam-carga,.cam-cajas{transition:y .35s ease-out,height .35s ease-out}
+.cam-truck{transition:transform .85s cubic-bezier(.5,0,.9,.4)}
+.cam-truck.va{transform:translateX(190px)}
+.camion.cam-listo .cam-svg{opacity:.55}
+.cam-tot{font-size:12px;color:var(--muted);text-align:center}
+.cam-ctl{display:flex;gap:6px;justify-content:center;align-items:center;margin-top:8px}
+.cam-ctl .btn{width:40px;height:40px;padding:0;font-size:20px;line-height:1}
+.cam-ctl .ped-in{width:58px;height:40px;text-align:center;font-size:17px}
+.cam-r{font-size:12px;color:var(--muted);text-align:center;margin-top:4px}
+.cam-det{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface);font-size:14px}
+.cam-det .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.cam-det-l{columns:2;margin-top:8px}
+@media (max-width:820px){.cam-wrap{grid-template-columns:1fr}.cam-lista{position:static;max-height:260px}.cam-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+@media (prefers-reduced-motion:reduce){.cam-carga,.cam-cajas,.cam-truck,.cam-mini i{transition:none}}

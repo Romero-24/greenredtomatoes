@@ -105,7 +105,7 @@ const S = {
   arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
   met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
   mer: { tab: 'pend', dias: 30, suc: '', pend: null, hist: null, cargando: false, err: '' }, merPend: 0, pag: { per: '7', datos: null, cargando: false, err: '', ver: 'pend' }, ext: { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }, inv: { suc: null, buscar: '', vals: {}, motivo: '', todos: false },
-  planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc', suc: null, vista: 'suc' }, pedidos: {}, recetas: {}, listos: {}, listaOk: false, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
+  planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc', suc: null, vista: 'camiones', prod: null, ver: null }, pedidos: {}, recetas: {}, listos: {}, listaOk: false, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
   login: { user: '', err: '', busy: false },
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
 };
@@ -1073,7 +1073,7 @@ function vPedido() {
   const F = S.dist.fecha; const cat = S.dist.cat; const pasado = F < hoy() || !puedeDistribuir();
   if (!S.pedCargados[F]) asegurarPedidos(F);
   if (!S.suc.some(x => x.id === S.dist.suc)) S.dist.suc = S.suc[0]?.id;
-  const todas = S.dist.vista === 'todas';
+  const todas = S.dist.vista === 'todas', cam = S.dist.vista === 'camiones';
   const prods = S.dist.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : activos().filter(p => cat === 'todas' || p.categoria_id === cat);
   const cats = [['coc', 'Cocina'], ...S.cats.filter(c => c.id !== 'coc').map(c => [c.id, c.nombre]), ['todas', 'Todo']];
   const bloq = s => pasado || !!envioDe(s, F) || (S.listaOk && !!listoDe(F, s));
@@ -1090,8 +1090,10 @@ function vPedido() {
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
     return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}
    <button role="tab" class="suc-tab todas" data-act="dvista" data-v="todas" aria-selected="${todas}">Ver todas juntas</button></div>`;
+  const vistaSel = `<div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Cómo ver la distribución">${[['camiones', 'Camiones'], ['suc', 'Por sucursal'], ['todas', 'Tabla completa']].map(([k, l]) => `<button data-act="dvista" data-v="${k}" aria-pressed="${S.dist.vista === k}">${l}</button>`).join('')}</div>${cam && !pasado ? '<button class="btn" data-act="llenarBase">Llenar con el pedido base</button>' : ''}</div>`;
   let cuerpo;
-  if (todas) {
+  if (cam) cuerpo = cuerpoCamiones(F, prods, pasado, bloq);
+  else if (todas) {
     const rows = prods.map(p => {
       const cells = S.suc.map(x => { const v = S.pedidos[F]?.[x.id]?.[p.id]; const r = R(x.id, p.id);
         return `<td class="pcell"><span class="rr ${r > 0 ? 'has' : ''}" title="Tiene ahora">${r}R</span><input data-ped="${x.id}|${p.id}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(p.nombre)} a ${h(x.nombre)}" ${bloq(x.id) ? 'disabled' : ''}><span class="tt" id="tt-${x.id}-${p.id}">${v ? '= ' + (r + v) : ''}</span></td>`; }).join('');
@@ -1114,7 +1116,7 @@ function vPedido() {
    <tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en esta categoría.</td></tr>'}</tbody></table></div>
    <div class="row ped-pie"><span><b id="tc-${su}">${pedidoUnidades(F, su) || 0}</b> <span class="muted">unidades a enviar a ${h(sucNombre(su))} (todas las categorías)</span></span><div class="row" style="gap:10px;align-items:center">${accion}</div></div>`;
   }
-  return pasos('distribucion', F) + `<section class="panel stack">${controles}${tabsSuc}${filtros}${cuerpo}
+  return pasos('distribucion', F) + `<section class="panel stack">${controles}${vistaSel}${cam ? '' : tabsSuc}${filtros}${cuerpo}
    <div id="excesos">${pasado ? '' : avisoExcesos(F)}</div>
    <div class="row" style="justify-content:space-between;align-items:center;gap:10px"><button class="btn" data-act="irArmar" data-v="${F}">Ver Armar envíos →</button>${pasado ? '' : `<div class="row" style="gap:10px;align-items:center">${DEMO ? '' : '<span class="muted small">Cuando termine todas las sucursales:</span>'}${botonListo(F)}</div>`}</div>
   </section>`;
@@ -1203,8 +1205,7 @@ function hojaCocina() {
   </tbody></table><script>setTimeout(function(){window.print()},300)<\/script></body></html>`);
   w.document.close();
 }
-async function guardarPedido(s, pid, n) {
-  const F = S.dist.fecha;
+async function guardarPedido(s, pid, n, F = S.dist.fecha) {
   if (n > 0) await q(sb.from('pedidos_dia').upsert({ fecha: F, sucursal_id: s, producto_id: +pid, unidades: n }));
   else await q(sb.from('pedidos_dia').delete().eq('fecha', F).eq('sucursal_id', s).eq('producto_id', +pid));
 }
@@ -1216,6 +1217,90 @@ function refrescarTotalesPedido(s, pid) {
   if (!esCocina(pid)) { const bd = $(`bd-${pid}`); if (bd) bd.innerHTML = bodegaCelda(+pid, F, s); const inp = document.querySelector(`[data-ped="${s}|${pid}"]`); if (inp) inp.classList.toggle('over', !envioDe(s, F) && v > libreBodega(+pid, F, s));
     if (tr) tr.classList.toggle('neg', libreBodega(+pid, F) < 0); }
   const ex = $('excesos'); if (ex) ex.innerHTML = avisoExcesos(F);
+  if (S.dist.vista === 'camiones') refrescarCamion(s, pid);
+}
+/* ---------- Distribución con camiones: un camión por sucursal que se llena producto por producto ---------- */
+const camMover = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+const camMax = F => Math.max(1, ...S.suc.map(s => pedidoUnidades(F, s.id)));
+const camFrac = (F, s) => Math.min(1, pedidoUnidades(F, s) / (camMax(F) * 1.15));
+const camNProd = (F, s) => Object.values(S.pedidos[F]?.[s] || {}).filter(n => +n > 0).length;
+const camProdTxt = (F, s) => { const n = camNProd(F, s); return n + (n === 1 ? " producto" : " productos"); };
+const camTotalDia = (F, pid) => esCocina(pid) ? null : libreBodega(pid, F) + sum(S.suc.filter(z => !envioDe(z.id, F)).map(z => S.pedidos[F]?.[z.id]?.[pid] || 0));
+function camSVG(F, s) {
+  const hh = 34 * camFrac(F, s);
+  return `<svg viewBox="0 0 150 64" aria-hidden="true"><g class="cam-truck" id="camt-${s}"><g id="camb-${s}">
+   <rect x="34" y="8" width="78" height="38" rx="3" fill="#FFFFFF" stroke="var(--line-strong)"/>
+   <rect class="cam-carga" id="camf-${s}" x="36" y="${44 - hh}" width="74" height="${hh}" fill="#E9B44C"/>
+   <path class="cam-cajas" id="camc-${s}" d="M36 ${44 - hh / 2}H110M55 ${44 - hh}V44M80 ${44 - hh}V44" stroke="#9A6A12" stroke-width=".8" fill="none" opacity="${hh > 8 ? 1 : 0}"/>
+   <path d="M112 16h16l12 14v16h-28z" fill="var(--terra)"/><path d="M116 20h11l8 10h-19z" fill="#CFE6F0"/>
+   <rect x="30" y="46" width="112" height="5" rx="1" fill="#3A3A32"/>
+   <circle cx="52" cy="53" r="7" fill="#2A2A20"/><circle cx="52" cy="53" r="3" fill="#B9B4A3"/>
+   <circle cx="126" cy="53" r="7" fill="#2A2A20"/><circle cx="126" cy="53" r="3" fill="#B9B4A3"/>
+   <rect x="102" y="11" width="8" height="5" rx="1" fill="${colorSuc(s)}"/></g></g>
+   <g id="camd-${s}" opacity="0"><path d="M6 14v34h18" stroke="var(--terra)" stroke-width="2.5" fill="none"/><rect x="9" y="24" width="14" height="11" fill="#E9B44C" stroke="#9A6A12" stroke-width=".6"/><rect x="9" y="35" width="14" height="12" fill="#F3D88E" stroke="#9A6A12" stroke-width=".6"/><circle cx="10" cy="54" r="4" fill="#2A2A20"/><circle cx="22" cy="54" r="4" fill="#2A2A20"/></g></svg>`;
+}
+function camHead(F, s, pasado) {
+  const [st, stT] = estadoDist(F, s); const u = pedidoUnidades(F, s);
+  const der = st === 'armado' ? '<span class="cam-ok">✓ Armado</span>' : st === 'listo' ? '<span class="cam-ok">✓ Lista</span>' : '';
+  return `<b><span class="dot" style="background:${colorSuc(s)}"></span>${h(sucNombre(s))}</b>${der}`;
+}
+function camAccion(F, s, pasado) {
+  const [st] = estadoDist(F, s);
+  if (pasado) return '';
+  if (st === 'listo') return `<button class="btn cam-btn" data-act="dEditar" data-v="${s}">Volver a editar</button>`;
+  if (st === 'armado' || !pedidoUnidades(F, s)) return '';
+  return `<button class="btn primary cam-btn" data-act="dMandar" data-v="${s}">Mandar a armar</button>`;
+}
+function camPie(F, s, pid, b) {
+  const v = S.pedidos[F]?.[s]?.[pid]; const r = R(s, pid);
+  return pid == null ? '' : `<div class="cam-ctl"><button class="btn" data-act="dMenos" data-v="${s}" aria-label="Uno menos a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}>−</button><input class="ped-in" data-ped="${s}|${pid}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(S.P[pid]?.nombre)} a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}><button class="btn" data-act="dMas" data-v="${s}" aria-label="Uno más a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}>+</button></div>
+   <div class="cam-r">Tiene ${r}<span id="camq-${s}">${v ? ' · queda con ' + (r + v) : ''}</span></div>`;
+}
+function camItem(F, x) {
+  const asig = sum(S.suc.map(s => S.pedidos[F]?.[s.id]?.[x.id] || 0)); const tot = camTotalDia(F, x.id);
+  const over = tot != null && asig > tot;
+  return `<span class="cam-pn">${h(x.nombre)}${tot != null ? `<span class="cam-mini"><i style="width:${tot > 0 ? Math.min(100, asig / tot * 100) : 0}%"></i></span>` : ''}</span><span class="cam-pc ${over ? 'neg' : ''}">${tot == null ? (asig ? asig + ' u' : 'cocina') : asig + '/' + tot}</span>`;
+}
+function cuerpoCamiones(F, prods, pasado, bloq) {
+  if (!prods.some(p => p.id === S.dist.prod)) S.dist.prod = prods[0]?.id ?? null;
+  const pid = S.dist.prod; const p = S.P[pid];
+  const lista = prods.map(x => `<button class="cam-it" id="cpl-${x.id}" data-act="dProd" data-v="${x.id}" aria-pressed="${x.id === pid}">${camItem(F, x)}</button>`).join('')
+    || `<div class="muted small" style="padding:12px">${S.dist.buscar ? `Ningún producto se llama "${h(S.dist.buscar)}".` : 'No hay productos en esta categoría.'}</div>`;
+  const libre = pid == null ? '' : esCocina(pid) ? 'Cocina: se prepara para ese día' : `<span id="camlibre">${camLibreTxt(F, pid)}</span>`;
+  const camiones = S.suc.map(s => `<div class="camion ${envioDe(s.id, F) || listoDe(F, s.id) ? 'cam-listo' : ''}" id="cam-${s.id}" aria-pressed="${S.dist.ver === s.id}">
+     <div class="cam-h" id="camh-${s.id}">${camHead(F, s.id, pasado)}</div>
+     <button class="cam-svg" data-act="dVerCam" data-v="${s.id}" aria-label="Ver lo que lleva ${h(s.nombre)}">${camSVG(F, s.id)}</button>
+     <div class="cam-tot" id="camu-${s.id}">${pedidoUnidades(F, s.id)} u · ${camProdTxt(F, s.id)}</div>
+     ${camPie(F, s.id, pid, bloq(s.id))}<div id="cama-${s.id}">${camAccion(F, s.id, pasado)}</div></div>`).join('');
+  const ver = S.dist.ver && S.suc.some(s => s.id === S.dist.ver) ? S.dist.ver : null;
+  const det = ver ? (() => { const f = Object.entries(S.pedidos[F]?.[ver] || {}).filter(([, n]) => +n > 0).map(([id, n]) => [S.P[id]?.nombre || '?', n]).sort((a, b) => a[0].localeCompare(b[0]));
+    return `<div class="cam-det"><b><span class="dot" style="background:${colorSuc(ver)}"></span>Camión de ${h(sucNombre(ver))}</b> · ${pedidoUnidades(F, ver)} unidades<div class="cam-det-l">${f.map(([n, c]) => `<div>${c} × ${h(n)}</div>`).join('') || '<div class="muted">Vacío</div>'}</div></div>`; })() : '';
+  return `<div class="cam-wrap"><div class="cam-lista" role="list">${lista}</div>
+   <div><div class="cam-prod"><div><b>${p ? h(p.nombre) : 'Elija un producto'}</b> <span class="muted small">${libre}</span></div>${p && p.categoria_id === 'coc' ? `<input class="receta" data-receta="${p.id}" value="${h(S.recetas[F]?.[p.id] || '')}" placeholder="Receta del día (opcional)" ${pasado ? 'disabled' : ''} aria-label="Receta del día de ${h(p.nombre)}">` : ''}</div>
+    <div class="cam-grid">${camiones}</div>${det}</div></div>`;
+}
+const camLibreTxt = (F, pid) => { const n = libreBodega(pid, F); return n < 0 ? `<span class="neg">faltan ${-n} en bodega</span>` : n + ' libres en bodega de ' + camTotalDia(F, pid); };
+function refrescarCamion(s, pid) {
+  const F = S.dist.fecha; const pasado = F < hoy() || !puedeDistribuir();
+  S.suc.forEach(x => { const hh = 34 * camFrac(F, x.id); const f = $(`camf-${x.id}`); if (!f) return;
+    f.setAttribute('y', 44 - hh); f.setAttribute('height', hh);
+    const c = $(`camc-${x.id}`); c.setAttribute('d', `M36 ${44 - hh / 2}H110M55 ${44 - hh}V44M80 ${44 - hh}V44`); c.setAttribute('opacity', hh > 8 ? 1 : 0); });
+  const u = $(`camu-${s}`); if (u) u.textContent = `${pedidoUnidades(F, s)} u · ${camProdTxt(F, s)}`;
+  const hd = $(`camh-${s}`); if (hd) hd.innerHTML = camHead(F, s, pasado); const ca = $(`cama-${s}`); if (ca) ca.innerHTML = camAccion(F, s, pasado);
+  const v = S.pedidos[F]?.[s]?.[pid]; const qq = $(`camq-${s}`); if (qq) qq.textContent = v ? ' · queda con ' + (R(s, pid) + v) : '';
+  const it = $(`cpl-${pid}`); if (it && S.P[pid]) it.innerHTML = camItem(F, S.P[pid]);
+  const lb = $('camlibre'); if (lb && !esCocina(pid)) lb.innerHTML = camLibreTxt(F, pid);
+}
+function cargaCamion(s) {
+  if (!camMover()) return; const d = $(`camd-${s}`), t = $(`camb-${s}`); if (!d || !t) return;
+  d.animate([{ opacity: 0, transform: 'translateX(-14px)' }, { opacity: 1, transform: 'translateX(4px)', offset: .45 }, { opacity: 1, transform: 'translateX(18px)', offset: .75 }, { opacity: 0, transform: 'translateX(22px)' }], { duration: 520, easing: 'ease-out' });
+  setTimeout(() => t.animate([{ transform: 'none' }, { transform: 'translateY(2px)' }, { transform: 'translateY(-1px)' }, { transform: 'none' }], { duration: 320 }), 380);
+}
+function sacudirCamion(s) { const c = $(`cam-${s}`); if (c && camMover()) c.animate([{ transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'none' }], { duration: 220 }); }
+const camGuardar = {};
+function guardarLuego(F, s, pid) {
+  const k = F + '|' + s + '|' + pid; clearTimeout(camGuardar[k]);
+  camGuardar[k] = setTimeout(async () => { delete camGuardar[k]; try { await guardarPedido(s, pid, +(S.pedidos[F]?.[s]?.[pid] || 0), F); } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); } }, 450);
 }
 
 function envioCard(e) {
@@ -2355,6 +2440,24 @@ document.addEventListener('click', async ev => {
           S.ext = { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }; toast(`${h(cod)} armado. Cuando salga, márquelo aquí y muestre el QR.`); await cargarOficina(); });
         return; }
       case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
+      case 'dProd': S.dist.prod = +v; break;
+      case 'dVerCam': S.dist.ver = S.dist.ver === v ? null : v; break;
+      case 'dMas': case 'dMenos': { const F = S.dist.fecha, pid = S.dist.prod; if (pid == null || F < hoy() || !puedeDistribuir()) return;
+        if (envioDe(v, F) || (S.listaOk && listoDe(F, v))) return;
+        const o = pedidoDe(F, v); const nv = (+o[pid] || 0) + (a === 'dMas' ? 1 : -1); if (nv < 0) return;
+        if (a === 'dMas' && !esCocina(pid) && nv > libreBodega(pid, F, v)) { sacudirCamion(v); toast('Ya no queda ' + h(S.P[pid]?.nombre) + ' libre en bodega.'); return; }
+        if (nv) o[pid] = nv; else delete o[pid];
+        const inp = document.querySelector(`[data-ped="${v}|${pid}"]`); if (inp) inp.value = nv || '';
+        refrescarTotalesPedido(v, pid); if (a === 'dMas') cargaCamion(v); guardarLuego(F, v, pid); return; }
+      case 'dMandar': { const F = S.dist.fecha;
+        if (!S.listaOk) { toast('Falta correr el SQL 16 en Supabase.'); return; }
+        const falta = Object.entries(S.pedidos[F]?.[v] || {}).filter(([pid, n]) => !esCocina(+pid) && +n > libreBodega(+pid, F, v)).map(([pid]) => h(S.P[pid]?.nombre));
+        if (falta.length) { sacudirCamion(v); toast('No alcanza en bodega: ' + falta.join(', ') + '.'); return; }
+        if (!pedidoUnidades(F, v)) return;
+        const t = $(`camt-${v}`); if (t && camMover()) { t.classList.add('va'); await new Promise(r => setTimeout(r, 850)); }
+        const row = { fecha: F, sucursal_id: v, listo_por: S.perfil.nombre, listo_en: new Date().toISOString() };
+        try { await q(sb.from('distribucion_lista').upsert(row)); } catch (e) { t?.classList.remove('va'); throw e; }
+        (S.listos[F] ||= {})[v] = row; toast(h(sucNombre(v)) + ' quedó lista para armar.'); break; }
       case 'dsuc': S.dist.suc = v; S.dist.vista = 'suc'; break;
       case 'dvista': S.dist.vista = v; break;
       case 'dListoTodas': { const F = S.dist.fecha;
@@ -2387,6 +2490,7 @@ document.addEventListener('click', async ev => {
             const u = p.categoria_id === 'coc' ? +n : +n * p.por_paquete;
             pedidoDe(F, su.id)[pid] = u; filas.push({ fecha: F, sucursal_id: su.id, producto_id: +pid, unidades: u }); } }
         if (filas.length) await q(sb.from('pedidos_dia').upsert(filas));
+        { const ss = [...new Set(filas.map(x => x.sucursal_id))]; setTimeout(() => ss.forEach((x, i) => setTimeout(() => cargaCamion(x), i * 120)), 60); }
         toast(filas.length ? 'Se llenaron ' + filas.length + ' casillas con el pedido base. Ajuste lo que haga falta.' : 'Ya estaba todo lleno.'); break; }
       case 'salirEnv': { const e = S.envios.find(x => x.id === +v); confirmar('Sale ' + e.codigo, `El envío sale de bodega hacia <b>${h(sucNombre(e.sucursal_id))}</b> a nombre de ${h(S.perfil.nombre)}. Desde ahora la sucursal lo puede recibir.`, 'Salió', async () => {
         await rpc('salir_envio', { p_envio: e.id }); toast(h(e.codigo) + ' en camino. Al llegar, muestre el QR a la sucursal.'); await cargarOficina(); }); return; }
