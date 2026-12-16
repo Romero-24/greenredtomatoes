@@ -476,3 +476,11 @@ tr.oc-en td{background:var(--olive-soft)}
 .cam-reg{gap:6px;flex-direction:column;align-items:stretch;margin-top:6px}
 .cam-reg .cam-btn{width:100%;margin:0;padding-left:8px;padding-right:8px}
 .cam-h{flex-wrap:wrap}
+/* Editar lo enviado */
+.cam-env{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.cam-edit{padding:4px 10px;font-size:11px;min-height:0}
+.ee-env{border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.ee-lista{display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow:auto}
+.ee-fila{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 6px;border-radius:10px}
+.ee-fila.dif{background:#FBF3E3}
+.ee-fila .paso-n{flex:none}

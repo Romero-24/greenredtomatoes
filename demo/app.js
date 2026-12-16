@@ -590,6 +590,35 @@ async function leerLista(files) {
 }
 // Nota de la lectura: si es larga, se ve el inicio y el resto se abre con "más"
 function notaCorta(t) { t = String(t || '').trim(); if (t.length <= 180) return h(t); const c = t.slice(0, 180).replace(/\s+\S*$/, ''); return `<details class="nota-mas"><summary>${h(c)}<b>… más</b></summary>${h(t.slice(c.length))}</details>`; }
+// Ventana "Editar lo enviado": cada envío del día de una sucursal, con sus cantidades
+function abrirEdEnv(s) {
+  const F = S.dist.fecha; const envs = S.envios.filter(e => e.sucursal_id === s && e.fecha === F);
+  S.modal = { tipo: 'edEnv', s, F, busy: '', err: '', envs: envs.map(e => ({ id: e.id, codigo: e.codigo, estado: e.estado, orig: Object.fromEntries(itemsEnvio(e).map(i => [i.pid, i.n])), q: Object.fromEntries(itemsEnvio(e).map(i => [i.pid, i.n])) })) };
+  renderModal();
+}
+function htmlEdEnv(m) {
+  const EST = { armado: 'Armado', en_camino: 'En camino', entregado: 'Entregado', recibido: 'Recibido', con_diferencia: 'Recibido con diferencia' };
+  const bloque = (E, k) => { const pids = Object.keys(E.orig).map(Number).sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''));
+    const cambios = pids.filter(p => (+E.q[p] || 0) !== E.orig[p]).length;
+    return `<div class="ee-env"><div class="row" style="justify-content:space-between;align-items:center"><b class="mono">${h(E.codigo)}</b><span class="pill neutral">${EST[E.estado] || h(E.estado)}</span></div>
+      <div class="ee-lista">${pids.map(p => { const v = +E.q[p] || 0; const dif = v !== E.orig[p];
+        return `<div class="ee-fila${dif ? ' dif' : ''}"><span>${h(S.P[p]?.nombre || 'Producto ' + p)}${dif ? ` <small class="muted">antes ${E.orig[p]}</small>` : ''}</span>
+          <div class="paso-n${v ? ' con' : ''}"><button data-act="eeMenos" data-v="${k}|${p}" aria-label="Uno menos">−</button><input data-ee="${k}|${p}" inputmode="numeric" value="${v}" aria-label="Cantidad de ${h(S.P[p]?.nombre || '')}"><button data-act="eeMas" data-v="${k}|${p}" aria-label="Uno más">+</button></div></div>`; }).join('')}</div>
+      <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="eeGuardar" data-v="${k}" ${cambios && !m.busy ? '' : 'disabled'}>${m.busy === k ? 'Guardando…' : cambios ? `Guardar ${cambios} cambio${cambios === 1 ? '' : 's'}` : 'Sin cambios'}</button></div></div>`; };
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Editar lo enviado"><h2>Editar lo enviado · ${h(sucNombre(m.s))}</h2>
+   <p class="muted small" style="margin:0">${fFecha(m.F)}. Lo que baje regresa a bodega y lo que suba sale de bodega. Si el envío ya se recibió, también se corrige lo recibido. Para agregar productos nuevos use el + del camión.</p>
+   ${m.envs.length ? m.envs.map(bloque).join('') : '<p class="muted">No hay envíos ese día.</p>'}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cerrar</button></div></div></div>`;
+}
+async function eeGuardar(k) {
+  const m = S.modal; const E = m.envs[+k]; if (!E || m.busy) return;
+  const items = Object.keys(E.orig).map(p => ({ producto_id: +p, cantidad: +E.q[p] || 0 })).filter(i => i.cantidad !== E.orig[i.producto_id]);
+  m.busy = k; m.err = ''; renderModal();
+  try { const r = await rpc('editar_envio', { p_envio: E.id, p_items: items }); toast(r === 'eliminado' ? E.codigo + ' quedó vacío y se eliminó.' : E.codigo + ' corregido.');
+    await cargarOficina(); if (S.modal === m) abrirEdEnv(m.s); }
+  catch (e) { m.busy = ''; m.err = /editar_envio|function|404/i.test(errMsg(e)) ? 'Falta correr el SQL 30 en Supabase.' : errMsg(e); if (S.modal === m) renderModal(); }
+}
 function htmlLista(m) {
   const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la lista"></div>`).join('')}</div>` : '';
   const opts = pid => '<option value="">— No está / elegir —</option>' + activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+pid === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('');
@@ -1318,7 +1347,7 @@ function camSVG(F, s) {
 // Debajo del camión: cuánto lleva y de qué (los 2 productos con más unidades)
 function camLlevaTxt(F, s) {
   const it = Object.entries(S.pedidos[F]?.[s] || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]);
-  if (!it.length) return '<div class="cam-l-t">Vacío</div>';
+  if (!it.length) return DIST_EDITABLE && envioDe(s, F) ? '<div class="cam-l-t">Nada agregado · use + para sumar</div>' : '<div class="cam-l-t">Vacío</div>';
   const fila = ([pid, n]) => `<div class="cam-l${+pid === S.dist.prod ? ' on' : ''}"><b>${n}</b> ${h(S.P[pid]?.nombre || '?')}</div>`;
   const act = it.find(([pid]) => +pid === S.dist.prod); const otros = it.filter(x => x !== act);
   const ver = (act ? [act] : []).concat(otros).slice(0, 3);
@@ -1328,7 +1357,7 @@ function camHead(F, s, pasado) {
   const [st, stT] = estadoDist(F, s); const u = pedidoUnidades(F, s);
   const der = st === 'armado' ? '<span class="cam-ok">✓ Armado</span>' : st === 'listo' ? '<span class="cam-ok">✓ Lista</span>' : '';
   const env = DIST_EDITABLE ? S.envios.filter(e => e.sucursal_id === s && e.fecha === F) : [];
-  const envTxt = env.length ? `<div class="cam-env muted small">Ya enviado: ${sum(env.map(e => sum(itemsEnvio(e).map(i => i.n))))} u · ${env.map(e => e.codigo).join(', ')}</div>` : '';
+  const envTxt = env.length ? `<div class="cam-env"><span class="muted small">Ya enviado: ${sum(env.map(e => sum(itemsEnvio(e).map(i => i.n))))} u · ${env.map(e => e.codigo).join(', ')}</span>${puedeDistribuir() ? `<button class="btn cam-edit" data-act="dEdEnv" data-v="${s}">Editar lo enviado</button>` : ''}</div>` : '';
   return `<b><span class="dot" style="background:${colorSuc(s)}"></span>${h(sucNombre(s))}</b>${der}${envTxt}`;
 }
 function camAccion(F, s, pasado) {
@@ -1349,7 +1378,7 @@ function camAccion(F, s, pasado) {
 function camPie(F, s, pid, b) {
   const v = S.pedidos[F]?.[s]?.[pid]; const r = R(s, pid);
   return pid == null ? '' : `<div class="cam-ctl"><button class="btn" data-act="dMenos" data-v="${s}" aria-label="Uno menos a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}>−</button><input class="ped-in" data-ped="${s}|${pid}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(S.P[pid]?.nombre)} a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}><button class="btn" data-act="dMas" data-v="${s}" aria-label="Uno más a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}>+</button></div>
-   <div class="cam-r">Tiene ${r}<span id="camq-${s}">${v ? ' · queda con ' + (r + v) : ''}</span></div>`;
+   <div class="cam-r">Tiene ${r}<span id="camq-${s}">${v ? ' · queda con ' + (r + v) : ''}</span>${(() => { if (!DIST_EDITABLE) return ''; const n = sum(S.envios.filter(e => e.sucursal_id === s && e.fecha === F).flatMap(e => itemsEnvio(e).filter(i => i.pid === +pid).map(i => i.n))); return n ? ` · ya enviado ${n}` : ''; })()}</div>`;
 }
 function camItem(F, x) {
   const asig = sum(S.suc.map(s => S.pedidos[F]?.[s.id]?.[x.id] || 0)); const tot = camTotalDia(F, x.id);
@@ -2387,6 +2416,7 @@ function renderModal() {
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
   if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
+  if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
   if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
   if (m.tipo === 'cobro') { el.innerHTML = htmlCobro(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
@@ -2599,6 +2629,9 @@ document.addEventListener('click', async ev => {
         if (nv) o[pid] = nv; else delete o[pid];
         const inp = document.querySelector(`[data-ped="${v}|${pid}"]`); if (inp) inp.value = nv || '';
         refrescarTotalesPedido(v, pid); if (a === 'dMas') { cargaCamion(v); const c = b.closest('.paso-n'); if (c && camMover()) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 }); } guardarLuego(F, v, pid); return; }
+      case 'dEdEnv': abrirEdEnv(v); return;
+      case 'eeMas': case 'eeMenos': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; E.q[p] = Math.max(0, (+E.q[p] || 0) + (a === 'eeMas' ? 1 : -1)); renderModal(); return; }
+      case 'eeGuardar': await eeGuardar(v); return;
       case 'dReg': { const F = S.dist.fecha; const ent = b.dataset.e === '1'; const u = sum(Object.values(S.miBorr[F]?.[v] || {}));
         confirmar(ent ? 'Ya se entregó' : 'Armar envío ahora', ent
           ? `Se registra que <b>${h(sucNombre(v))}</b> ya recibió estas <b>${u} unidades</b> el ${fFecha(F)}. Se descuentan de bodega. No se le vuelven a sumar a la sucursal si ya las contó en su cierre.`
@@ -2892,6 +2925,7 @@ document.addEventListener('change', async ev => {
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
   if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
+  if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
     if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { it.pid = ev.target.value; if (it.pid && +it.cant > 0) it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
