@@ -352,3 +352,7 @@ tr.oc-en td{background:var(--olive-soft)}
 .pp-chips{display:flex;flex-wrap:wrap;gap:8px}
 .pp-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;border:1px solid var(--line-strong);border-radius:999px;background:#fff;font-size:14px}
 .pp-chip button{border:0;background:none;font-size:18px;line-height:1;cursor:pointer;color:var(--muted,#777);padding:0 4px}
+.gas-big .ico{background:var(--mustard)}
+.money-big{display:flex;align-items:center;gap:8px;max-width:280px}
+.money-big span{font-size:28px;font-weight:600}
+.money-big input{height:64px;font-size:28px;width:100%;border:1px solid var(--line-strong);border-radius:12px;padding:0 14px;font-family:inherit;background:#fff}

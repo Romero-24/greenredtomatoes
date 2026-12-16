@@ -59,6 +59,7 @@ const ICON = {
   scan: NI('<path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>'),
   mermas: NI('<path d="M4 7h16M10 11v6M14 11v6M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   invsuc: NI('<path d="M3 8l9-5 9 5v8l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'),
+  gasto: NI('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/><path d="M7 6V4h10v2"/>'),
   merma: NI('<path d="M4 7h16M10 11v6M14 11v6M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   cierre: NI('<path d="M9 11h6M9 15h4"/><rect x="5" y="3" width="14" height="18" rx="2"/>'),
   cierres: NI('<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m9 12 2 2 4-4"/><path d="M9 17h6"/>'),
@@ -190,16 +191,18 @@ async function cargarOficina() {
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
-    const [pedsF, exis, compras, merP, facts, provProd] = await Promise.all([
+    const [pedsF, exis, compras, merP, facts, provProd, gastos] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(sb.rpc('existencias')),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
       opc(sb.from('mermas').select('id').eq('estado', 'pendiente')),
       opc(sb.from('facturas').select('*, proveedores(nombre)').order('id', { ascending: false }).limit(400)),
       opc(sb.from('proveedor_productos').select('proveedor_id,producto_id')),
+      opc(sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).limit(300)),
     ]);
     S.facturas = facts || []; S.facturasOk = !!facts;
     S.pp = provProd || []; S.ppOk = !!provProd;
+    S.gastos = gastos || []; S.gastosOk = !!gastos;
     S.merPend = (merP || []).length;
     S.pedidos = {}; S.recetas = {}; S.listos = {}; S.pedCargados = {};
     pedsF.forEach((r, i) => { if (r) guardarPedidosLeidos(fechas[i], r); });
@@ -591,7 +594,7 @@ function facBox() {
     <div class="field" style="min-width:150px"><label for="facfecha">Fecha</label><input id="facfecha" type="date" data-key="ing.fac.fecha" value="${h(F.fecha)}"></div>
     <div class="field" style="min-width:130px"><label for="factot">Total $</label><input id="factot" data-key="ing.fac.total" inputmode="decimal" value="${h(F.total)}" placeholder="0.00" autocomplete="off"></div>
    </div>
-   <div class="field"><label>Forma de pago</label><div class="chips">${Object.entries(FORMA).filter(([k]) => k !== 'credito').map(([k, t]) => `<button class="chip" data-act="facForma" data-v="${k}" aria-pressed="${F.forma === k}">${t}</button>`).join('')}</div></div>
+   <div class="field"><label>Forma de pago</label><div class="chips">${Object.entries(FORMA).map(([k, t]) => `<button class="chip" data-act="facForma" data-v="${k}" aria-pressed="${F.forma === k}">${t}</button>`).join('')}</div></div>
    ${F.forma === 'credito' ? `<div class="field" style="max-width:200px"><label for="facvence">Vence</label><input id="facvence" type="date" data-key="ing.fac.vence" value="${h(F.vence)}"></div>` : ''}
    ${F.forma === 'transferencia' ? `<div class="field" style="max-width:260px"><label for="facrefin">Referencia (si ya se pagó)</label><input id="facrefin" data-key="ing.fac.ref" value="${h(F.ref)}" autocomplete="off"></div>` : ''}
   </div>`;
@@ -652,6 +655,8 @@ function vFacturas() {
   const sel = S.facF in filtros ? S.facF : 'todas'; const lista = filtros[sel];
   return head('Compras', 'Facturas', '') + `
   <div class="kpis">
+   <div class="kpi"><span class="muted">Crédito por pagar</span><b class="num">${tot(porPagar)}</b><span class="muted">${porPagar.length} ${porPagar.length === 1 ? 'factura' : 'facturas'}</span></div>
+   <div class="kpi ${venc.length ? 'bad' : ''}"><span class="muted">Crédito vencido</span><b class="num">${tot(venc)}</b><span class="muted">${venc.length ? venc.length + ' vencida(s)' : 'nada vencido'}</span></div>
    <div class="kpi"><span class="muted">Pagado en efectivo · este mes</span><b class="num">${tot(mes.filter(f => f.pagada_con === 'efectivo'))}</b></div>
    <div class="kpi"><span class="muted">Pagado por transferencia · este mes</span><b class="num">${tot(mes.filter(f => f.pagada_con === 'transferencia'))}</b></div>
    <div class="kpi ${conf.length ? 'warn' : ''}"><span class="muted">Transferencias por confirmar</span><b class="num">${tot(conf)}</b><span class="muted">${conf.length} ${conf.length === 1 ? 'factura' : 'facturas'}</span></div>
@@ -734,8 +739,9 @@ function pagosFalta(cd) {
   return '';
 }
 function pagosEstado(cd) {
-  const f = pagosFalta(cd); if (f) return `<div class="flash warn">${h(f)}</div>`;
-  return pNum(cd.cinta) > 0 ? '<div class="flash ok">Cuadra con el total de la cinta.</div>' : '';
+  const gl = S.mode === 'tablet' ? gastoLinea(pNum(cd.pef), gastosHoyTablet()) : '';
+  const f = pagosFalta(cd); if (f) return `<div class="flash warn">${h(f)}</div>` + gl;
+  return (pNum(cd.cinta) > 0 ? '<div class="flash ok">Cuadra con el total de la cinta.</div>' : '') + gl;
 }
 function pagosBox(cd) {
   const L = cd.pcob || [];
@@ -769,6 +775,9 @@ async function rpcConPagos(nombre, args) {
 }
 function pagosCierreHTML(c) {
   if (c.pago_efectivo == null && c.pago_tarjeta == null) return '';
+  return pagosCierreBase(c) + gastoLinea(+c.pago_efectivo || 0, gastoDe(c.sucursal_id, c.fecha));
+}
+function pagosCierreBase(c) {
   const suma = (+c.pago_efectivo || 0) + (+c.pago_tarjeta || 0) + (+c.pago_por_cobrar || 0);
   return `<div class="row small" style="gap:18px"><span>Efectivo <b>${money(+c.pago_efectivo || 0)}</b></span><span>Tarjeta <b>${money(+c.pago_tarjeta || 0)}</b></span><span>Por cobrar <b>${money(+c.pago_por_cobrar || 0)}</b></span>${c.cinta_total != null && Math.abs(suma - +c.cinta_total) > 0.009 ? `<span class="neg">No cuadra con la cinta (${money(suma)})</span>` : ''}</div>`;
 }
@@ -830,7 +839,8 @@ function vPagos() {
   const filas = S.suc.map(s => { const cs = C.filter(c => c.sucursal_id === s.id), cc = cs.filter(c => c.pago_efectivo != null || c.pago_tarjeta != null);
     const ef = sum(cc.map(c => +c.pago_efectivo || 0)), ta = sum(cc.map(c => +c.pago_tarjeta || 0)), co = sum(cc.map(c => +c.pago_por_cobrar || 0)), ci = sum(cs.map(c => +c.cinta_total || 0));
     const dif = cc.length ? sum(cc.map(c => +c.cinta_total || 0)) - ef - ta - co : 0; const sin = cs.length - cc.length;
-    return `<tr><td>${h(s.nombre)}</td><td class="r num">${money(ef)}</td><td class="r num">${money(ta)}</td><td class="r num">${money(co)}</td><td class="r num">${money(ci)}</td>
+    const ga = sum(gastosEn(D.d, D.a).filter(g => g.sucursal_id === s.id).map(g => +g.monto));
+    return `<tr><td>${h(s.nombre)}</td><td class="r num">${money(ef)}${ga ? `<br><span class="muted small">− gastos ${money(ga)}</span>` : ''}</td><td class="r num">${money(ta)}</td><td class="r num">${money(co)}</td><td class="r num">${money(ci)}</td>
       <td>${Math.abs(dif) > 0.009 ? `<span class="neg small">No cuadra ${money(dif)}</span> ` : ''}${sin ? `<span class="muted small">${sin} cierre(s) sin desglose</span>` : ''}${!cs.length ? '<span class="muted small">Sin cierres</span>' : ''}</td></tr>`; }).join('');
   const pend = D.cuentas.filter(x => x.estado === 'pendiente'), cobr = D.cuentas.filter(x => x.estado === 'cobrada' && x.cobrada_en && isoLocal(new Date(x.cobrada_en)) >= D.d);
   const lista = P.ver === 'cobradas' ? cobr : P.ver === 'todas' ? D.cuentas.filter(x => x.fecha >= D.d) : pend;
@@ -838,6 +848,7 @@ function vPagos() {
   const pag = (S.facturas || []).filter(f => f.estado_pago === 'pagada' && enRango(f));
   const provEf = sum(pag.filter(f => f.pagada_con === 'efectivo').map(f => +f.total)), provTr = sum(pag.filter(f => f.pagada_con === 'transferencia').map(f => +f.total));
   const porConf = (S.facturas || []).filter(f => f.estado_pago === 'por_confirmar');
+  const credPend = (S.facturas || []).filter(f => f.estado_pago === 'por_pagar' && f.validacion !== 'rechazada'), credVenc = credPend.filter(facVencida);
   const EST = { pendiente: '<span class="pill warn">Pendiente</span>', cobrada: '<span class="pill ok">Cobrada</span>', anulada: '<span class="pill neutral">Anulada</span>' };
   return head('General', 'Pagos', '') + chips + `
   <section class="panel stack"><div class="panel-h"><h2>Ventas de las sucursales</h2></div>
@@ -849,6 +860,7 @@ function vPagos() {
    </div>
    <div class="tbl-wrap"><table><thead><tr><th>Sucursal</th><th class="r">Efectivo</th><th class="r">Tarjeta</th><th class="r">Por cobrar</th><th class="r">Cinta</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>
   </section>
+  ${gastosSeccion(D)}
   <section class="panel stack"><div class="panel-h"><h2>Cuentas por cobrar</h2><span class="num"><b>${money(sum(pend.map(x => +x.monto)))}</b> pendiente</span></div>
    <div class="chips">${[['pend', 'Pendientes · ' + pend.length], ['cobradas', 'Cobradas en el período · ' + cobr.length], ['todas', 'Todas del período']].map(([k, t]) => `<button class="chip" data-act="pagVer" data-v="${k}" aria-pressed="${(P.ver || 'pend') === k}">${t}</button>`).join('')}</div>
    <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Sucursal</th><th>Cliente</th><th class="r">Monto</th><th>Estado</th><th></th></tr></thead><tbody>
@@ -862,6 +874,7 @@ function vPagos() {
     <div class="kpi"><span class="muted">Efectivo</span><b class="num">${money(provEf)}</b></div>
     <div class="kpi"><span class="muted">Transferencia</span><b class="num">${money(provTr)}</b></div>
     <div class="kpi ${porConf.length ? 'warn' : ''}"><span class="muted">Transferencias por confirmar</span><b class="num">${money(sum(porConf.map(f => +f.total)))}</b><span class="muted">${porConf.length} ${porConf.length === 1 ? 'factura' : 'facturas'}</span></div>
+    <div class="kpi ${credVenc.length ? 'bad' : ''}"><span class="muted">Crédito por pagar</span><b class="num">${money(sum(credPend.map(f => +f.total)))}</b><span class="muted">${credVenc.length ? credVenc.length + ' vencida(s) · ' + money(sum(credVenc.map(f => +f.total))) : credPend.length + ' ' + (credPend.length === 1 ? 'factura' : 'facturas')}</span></div>
     <div class="kpi"><span class="muted">Total pagado</span><b class="num">${money(provEf + provTr)}</b><span class="muted"><button class="linkbtn" data-act="view" data-v="facturas">Ver facturas</button></span></div>
    </div>
   </section>`;
@@ -885,6 +898,96 @@ async function guardarCobro() {
     if (m.accion === 'cobrar') await rpc('cobrar_cuenta', { p_id: m.cta.id, p_con: m.con, p_referencia: m.con === 'transferencia' ? m.ref.trim() || null : null });
     else await rpc('anular_cuenta', { p_id: m.cta.id, p_motivo: m.motivo });
     S.modal = null; renderModal(); toast(m.accion === 'cobrar' ? 'Cuenta cobrada' : 'Cuenta anulada'); await cargarPagos();
+  } catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
+}
+
+/* ---------- gastos de emergencia de la sucursal ---------- */
+const GAS_PILL = { pendiente: '<span class="pill warn">Por aprobar</span>', aprobado: '<span class="pill ok">Aprobado</span>', rechazado: '<span class="pill bad">Rechazado</span>', sin_enviar: '<span class="pill neutral">Sin enviar</span>' };
+function nuevoGasto() { return { monto: '', concepto: '', foto: null, client: uuid(), err: '' }; }
+const gastosTablet = () => [...S.t.queue.filter(x => x.tipo === 'gas').map(x => ({ ...x.local, estado: 'sin_enviar' })), ...(S.t.gastos || [])];
+const gastosHoyTablet = () => sum(gastosTablet().filter(g => g.fecha === hoy() && g.estado !== 'rechazado').map(g => +g.monto));
+function gastoLinea(ef, g) {
+  if (!(g > 0)) return '';
+  return `<div class="row small" style="gap:18px"><span>Gastos de emergencia <b>${money(g)}</b></span><span>Efectivo a entregar <b class="${ef - g < 0 ? 'neg' : ''}">${money(ef - g)}</b></span></div>`;
+}
+async function subirFotoGasto(item) {
+  if (item.args.p_foto || !item.foto64) return;
+  const path = `${S.perfil.sucursal_id}/${item.local.fecha}/${item.args.p_client}.jpg`;
+  const up = await sb.storage.from('gastos').upload(path, b64aBlob(item.foto64), { contentType: 'image/jpeg', upsert: false });
+  if (up.error && !/exist|duplicate/i.test(up.error.message || '')) throw up.error;
+  item.args.p_foto = path; delete item.foto64;
+}
+function tGasto() {
+  const g = S.t.gas; const L = gastosTablet();
+  const hist = L.length ? `<section class="mer-hist"><h3>Registrados estos días</h3>${L.map(r => `<div class="mer-li"><div><b>${money(+r.monto)} · ${h(r.concepto)}</b><span class="muted small">${h(r.reportado_por)} · ${fCuando(r.reportado_en)}${r.foto || r.conFoto ? '' : ' · sin ticket'}${r.nota_revision ? ' · ' + h(r.nota_revision) : ''}</span></div>${GAS_PILL[r.estado] || ''}</div>`).join('')}</section>` : '';
+  return `<button class="back" data-act="tview" data-v="home">← Inicio</button><div><h1>Gasto de emergencia</h1></div>
+   <div class="mer-paso"><span class="mer-num">1</span><b>¿Cuánto gastó?</b></div>
+   <div class="money-big"><span>$</span><input id="gasmonto" inputmode="decimal" value="${h(g.monto)}" placeholder="0.00" aria-label="Monto"></div>
+   <div class="mer-paso"><span class="mer-num">2</span><b>¿Qué compró?</b></div>
+   <input id="gascon" class="vt-search" value="${h(g.concepto)}" placeholder="Ej. servilletas, hielo, vasos" autocomplete="off" aria-label="Qué compró">
+   <div class="mer-paso"><span class="mer-num">3</span><b>Foto del ticket</b></div>
+   ${g.foto ? `<div class="thumbs"><div class="th"><img src="${g.foto.url}" alt="Foto del ticket"><button data-act="gasFotoDel" aria-label="Quitar foto">×</button></div></div>`
+     : `<div><label class="tbtn" for="gasfoto" style="display:inline-flex;align-items:center">Tomar foto</label></div>`}
+   <input type="file" id="gasfoto" accept="image/*" capture="environment" hidden>
+   ${g.err ? `<div class="err">${h(g.err)}</div>` : ''}
+   <div class="sticky-foot"><button class="tbtn ghost" data-act="tview" data-v="home">Cancelar</button><button class="tbtn primary" data-act="gasEnviar" style="margin-left:auto">Enviar con mi PIN</button></div>${hist}`;
+}
+function gasEnviar() {
+  const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto;
+  const monto = numFac(g.monto);
+  if (!(monto > 0)) { g.err = 'Escriba cuánto gastó.'; render(); return; }
+  if (g.concepto.trim().length < 3) { g.err = 'Escriba qué compró.'; render(); return; }
+  if (!g.foto && !g.sinFotoOk) { g.sinFotoOk = true; g.err = 'No tomó foto del ticket. Si no hay ticket, toque otra vez "Enviar con mi PIN".'; render(); return; }
+  g.err = '';
+  pedirFirma('Gasto de emergencia', async f => {
+    const en = new Date().toISOString();
+    const item = { tipo: 'gas', rpc: 'registrar_gasto', foto64: g.foto?.data || null,
+      args: { p_client: g.client, p_monto: monto, p_concepto: g.concepto.trim(), p_firma: f.user, p_pin: f.pin, p_foto: null, p_en: en },
+      local: { fecha: hoy(), monto, concepto: g.concepto.trim(), reportado_por: f.user, reportado_en: en, conFoto: !!g.foto } };
+    try { await ejecutar(item); S.t.gastos = [{ ...item.local, foto: item.args.p_foto, estado: 'pendiente' }, ...(S.t.gastos || [])]; store.set('gastos', S.t.gastos); toast('Gasto enviado. Oficina lo revisará.'); }
+    catch (err) { if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: el gasto quedó guardado y se enviará solo.'); }
+    S.t.gas = nuevoGasto(); S.t.view = 'gasto';
+  });
+}
+/* oficina */
+const gastosEn = (d, a) => (S.gastos || []).filter(g => g.fecha >= d && g.fecha <= a && g.estado !== 'rechazado');
+const gastoDe = (suc, fecha) => sum((S.gastos || []).filter(g => g.sucursal_id === suc && g.fecha === fecha && g.estado !== 'rechazado').map(g => +g.monto));
+function gastosSeccion(D) {
+  if (!S.gastosOk) return '';
+  const pend = (S.gastos || []).filter(g => g.estado === 'pendiente');
+  const lista = [...pend, ...(S.gastos || []).filter(g => g.estado !== 'pendiente' && g.fecha >= D.d && g.fecha <= D.a)];
+  return `<section class="panel stack"><div class="panel-h"><h2>Gastos de emergencia</h2><span class="num"><b>${money(sum(gastosEn(D.d, D.a).map(g => +g.monto)))}</b> en el período${pend.length ? ` · <span class="neg">${pend.length} por aprobar</span>` : ''}</span></div>
+   <div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Sucursal</th><th>Qué compró</th><th class="r">Monto</th><th>Estado</th><th></th></tr></thead><tbody>
+   ${lista.map(g => `<tr><td>${fFecha(g.fecha)}<br><span class="muted small">${h(g.reportado_por)}</span></td><td>${h(sucNombre(g.sucursal_id))}</td><td>${h(g.concepto)}${g.foto ? '' : ' <span class="muted small">· sin ticket</span>'}</td><td class="r num">${money(+g.monto)}</td>
+     <td>${GAS_PILL[g.estado]}${g.estado !== 'pendiente' ? `<br><span class="muted small">${h(g.revisado_por || '')}${g.nota_revision ? ' · ' + h(g.nota_revision) : ''}</span>` : ''}</td>
+     <td class="r"><button class="btn${g.estado === 'pendiente' ? ' primary' : ''}" data-act="gasVer" data-v="${g.id}">${g.estado === 'pendiente' ? 'Revisar' : 'Ver'}</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No hay gastos.</td></tr>'}
+   </tbody></table></div></section>`;
+}
+async function gasAbrir(id) {
+  const g = (S.gastos || []).find(x => x.id === +id); if (!g) return;
+  S.modal = { tipo: 'gasto', g, url: null, nota: '', err: '', busy: false }; renderModal();
+  if (g.foto) { const r = await sb.storage.from('gastos').createSignedUrl(g.foto, 600).catch(() => null); if (S.modal?.g === g) { S.modal.url = r?.data?.signedUrl || ''; renderModal(); } }
+}
+function htmlGasto(m) {
+  const g = m.g;
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="Gasto de emergencia"><h2>Gasto de emergencia</h2>
+   <p style="margin:0"><b>${money(+g.monto)}</b> · ${h(g.concepto)}</p>
+   <p class="muted" style="margin:0">${h(sucNombre(g.sucursal_id))} · ${fCuando(g.reportado_en)} · ${h(g.reportado_por)}</p>
+   ${g.foto ? (m.url ? `<a href="${m.url}" target="_blank" rel="noopener"><img src="${m.url}" alt="Ticket" style="max-width:100%;max-height:50vh;border-radius:10px;border:1px solid var(--line)"></a>` : m.url === '' ? '<div class="muted">No se pudo cargar la foto.</div>' : '<div class="muted">Cargando foto…</div>') : '<div class="flash warn">Sin foto del ticket.</div>'}
+   ${GAS_PILL[g.estado]}${g.nota_revision ? ` <span class="muted small">${h(g.nota_revision)}</span>` : ''}
+   ${g.estado === 'pendiente' ? `<div class="field"><label for="gasnota">Motivo (si lo rechaza)</label><input id="gasnota" value="${h(m.nota)}" autocomplete="off"></div>` : ''}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cerrar</button>${g.estado === 'pendiente' ? `<button class="btn danger" data-act="gasRev" data-v="0" ${m.busy ? 'disabled' : ''}>Rechazar</button><button class="btn primary" data-act="gasRev" data-v="1" ${m.busy ? 'disabled' : ''}>Aprobar</button>` : ''}</div>
+  </div></div>`;
+}
+async function gasRevisar(aprobar) {
+  const m = S.modal; m.nota = $('gasnota')?.value ?? m.nota;
+  if (!aprobar && m.nota.trim().length < 3) { m.err = 'Escriba por qué lo rechaza.'; renderModal(); return; }
+  m.busy = true; m.err = ''; renderModal();
+  try {
+    await rpc('revisar_gasto', { p_id: m.g.id, p_aprobar: aprobar, p_nota: aprobar ? null : m.nota.trim() });
+    S.gastos = await q(sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).limit(300));
+    S.modal = null; renderModal(); toast(aprobar ? 'Gasto aprobado' : 'Gasto rechazado'); render();
   } catch (e) { m.busy = false; m.err = errMsg(e); renderModal(); }
 }
 
@@ -1631,7 +1734,7 @@ function office() {
   const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
-    ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0 };
+    ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0, pagos: (S.gastos || []).filter(g => g.estado === 'pendiente').length };
   const label = groups.flatMap(g => g[1]).find(x => x[0] === S.view)?.[1] || ''; const grp = groups.find(g => g[1].some(x => x[0] === S.view))?.[0] || '';
   const vacio = !S.suc.length;
   return `<div class="shell">
@@ -1663,7 +1766,7 @@ document.addEventListener('submit', ev => { if (ev.target.id === 'loginform') { 
 
 /* =================== TABLET =================== */
 async function cargarTablet() {
-  S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', []); S.t.envios = store.get('envios', []); S.t.ultimo = store.get('ultimo', null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', []);
+  S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', []); S.t.envios = store.get('envios', []); S.t.ultimo = store.get('ultimo', null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', []); S.t.gastos = store.get('gastos', []); S.t.gastosOk = store.get('gastosOk', false);
   render();
   try {
     const [prods, personal, envios, cierre] = await Promise.all([
@@ -1674,6 +1777,7 @@ async function cargarTablet() {
     ]);
     const cats = await q(sb.from('categorias').select('*').order('orden'));
     S.cats = cats; store.set('cats', cats);
+    sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).then(r => { S.t.gastosOk = !r.error; store.set('gastosOk', S.t.gastosOk); if (!r.error) { S.t.gastos = r.data; store.set('gastos', r.data); } if (S.t.view === 'home' || S.t.view === 'gasto' || S.t.view === 'cierre') render(); }, () => {});
     S.t.prods = prods; S.t.personal = personal.map(p => p.nombre); S.t.cerrado = cierre;
     const pendientes = new Set(S.t.queue.filter(x => x.tipo === 'rec' || x.tipo === 'rc').map(x => x.args.p_envio));
     S.t.envios = envios.filter(e => !pendientes.has(e.id));
@@ -1704,7 +1808,8 @@ function tHome() {
    <button class="big" data-act="${c ? (puedeCorregir() ? 'cdCorregir' : 'nada') : 'tview'}" data-v="cierre" ${c && !puedeCorregir() ? 'disabled' : ''}><span class="ico">${ICON.cierre}</span><b>Cierre del día</b><span class="muted" style="font-size:16px">${c ? 'Ya cerró hoy: ' + h(c.firmado_por) + ' a las ' + fHora(c.cerrado_en) + (puedeCorregir() ? '. Toque para corregir (hasta 15 min después).' : '') : (DEMO ? '' : 'Foto de la cinta, revisar lo vendido y firmar.')}</span>${c ? '<span class="badge" style="background:var(--olive)">Hecho</span>' : ''}</button>
   </div>
   <button class="big asis-big mer-big" data-act="merIr"><span class="ico">${ICON.merma}</span><span class="mer-big-tx"><b>Reportar merma</b>${DEMO ? '' : '<span class="muted" style="font-size:16px">Producto vencido, dañado o regalado.</span>'}</span>${(S.t.mermas || []).some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${S.t.mermas.filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>
-  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
+  ${S.t.gastosOk ? `<button class="big asis-big mer-big gas-big" data-act="gasIr"><span class="ico">${ICON.gasto}</span><span class="mer-big-tx"><b>Gasto de emergencia</b></span>${gastosTablet().some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${gastosTablet().filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>` : ''}
+  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'gas' ? 'Gasto de emergencia · ' + money(x.args.p_monto) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
 }
 function tRecibir() {
   const viejo = e => e.paquetes?.length > 0;
@@ -1863,6 +1968,7 @@ function tCierre() {
   return top + `
    <div class="vt-resumen"><div><span>Unidades vendidas</span><b>${unidades}</b></div><div><span>Productos</span><b>${filas.length}</b></div><div><span>Total de la cinta</span><b>$${(+cd.cinta || 0).toFixed(2)}</b></div></div>
    <div class="row small" style="gap:18px"><span>Efectivo <b>${money(pNum(cd.pef))}</b></span><span>Tarjeta <b>${money(pNum(cd.pta))}</b></span><span>Por cobrar <b>${money(sum(pagosCd(cd).por_cobrar.map(x => x.monto)))}</b>${pagosCd(cd).por_cobrar.length ? ' (' + pagosCd(cd).por_cobrar.map(x => h(x.cliente)).join(', ') + ')' : ''}</span></div>
+   ${gastoLinea(pNum(cd.pef), gastosHoyTablet())}
    ${pagosFalta(cd) ? `<div class="flash warn">${h(pagosFalta(cd))}. <button class="linkbtn" data-act="cdPaso" data-v="1">Corregir</button></div>` : ''}
    ${!cd.cinta ? `<div class="flash warn">No anotó el total de la cinta. <button class="linkbtn" data-act="cdPaso" data-v="1">Agregarlo</button></div>` : ''}
    ${!filas.length ? `<div class="flash warn">No anotó ventas.${DEMO ? '' : ' Si de verdad no vendió nada hoy, puede cerrar así.'}</div>` : ''}
@@ -1962,7 +2068,7 @@ async function leerCinta() {
 }
 
 function tablet() {
-  const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis, merma: tMerma };
+  const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis, merma: tMerma, gasto: tGasto };
   return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span>${DEMO ? '<span class="proto">Demo</span>' : ''}<div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
   <div class="tab-stage"><div class="device"><div class="t-top"><span class="who">${h(sucNombre(S.perfil?.sucursal_id) || S.perfil?.nombre)}</span><span class="sub">Tablet de sucursal</span><span class="net ${S.t.online ? '' : 'off'}" id="net"></span></div>
   <div class="t-body">${views[S.t.view]()}</div></div></div>`;
@@ -1971,7 +2077,7 @@ function renderNet() { const n = $('net'); if (!n) return; n.className = 'net' +
 
 /* ---------- cola sin internet ---------- */
 function encolar(item) { S.t.queue.push(item); store.set('queue', S.t.queue); }
-async function ejecutar(item) { if (item.tipo === 'as') await subirFotoAsis(item); return rpcConPagos(item.rpc, item.args); }
+async function ejecutar(item) { if (item.tipo === 'as') await subirFotoAsis(item); if (item.tipo === 'gas') await subirFotoGasto(item); return rpcConPagos(item.rpc, item.args); }
 async function flushQueue() {
   if (S.mode !== 'tablet' || S.t.syncing || !S.t.queue.length) return;
   S.t.syncing = true; renderNet(); let enviados = 0;
@@ -2068,6 +2174,7 @@ function renderModal() {
   const m = S.modal; const el = $('modal'); if (!m) { el.innerHTML = ''; return; }
   if (m.tipo === 'corregir') { el.innerHTML = htmlCorregir(m); return; }
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
+  if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
   if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
   if (m.tipo === 'cobro') { el.innerHTML = htmlCobro(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
@@ -2396,6 +2503,11 @@ document.addEventListener('click', async ev => {
           const c = await q(sb.rpc('regenerar_pin', { p_id: +v })); setTimeout(() => mostrarCredenciales('Nuevo PIN', p.nombre, null, c), 0); }); return; }
       case 'empActivo': { const p = S.personal.find(x => x.id === +v); await q(sb.from('personal_sucursal').update({ activo: !p.activo }).eq('id', p.id)); toast(p.activo ? h(p.nombre) + ' dado de baja: ya no puede marcar ni firmar.' : h(p.nombre) + ' reactivado.'); await cargarOficina(); return; }
       case 'cdPaso': S.t.cd.paso = +v; S.t.cd.buscar = ''; window.scrollTo(0, 0); break;
+      case 'gasIr': S.t.gas = nuevoGasto(); S.t.view = 'gasto'; window.scrollTo(0, 0); break;
+      case 'gasEnviar': gasEnviar(); return;
+      case 'gasFotoDel': S.t.gas.monto = $('gasmonto')?.value ?? S.t.gas.monto; S.t.gas.concepto = $('gascon')?.value ?? S.t.gas.concepto; S.t.gas.foto = null; break;
+      case 'gasVer': await gasAbrir(v); return;
+      case 'gasRev': await gasRevisar(v === '1'); return;
       case 'merIr': S.t.mer = nuevaMerma(); S.t.view = 'merma'; window.scrollTo(0, 0); break;
       case 'merProd': S.t.mer.pid = v ? +v : null; S.t.mer.buscar = ''; S.t.mer.err = ''; window.scrollTo(0, 0); break;
       case 'merCant': { const m = S.t.mer; m.nota = $('mernota')?.value ?? m.nota; m.cant = Math.min(999, Math.max(1, (+m.cant || 1) + +v)); break; }
@@ -2511,6 +2623,7 @@ document.addEventListener('input', ev => {
 document.addEventListener('change', async ev => {
   if (ev.target.id === 'cdagregar') { const pid = +ev.target.value; if (!pid) return; const cd = S.t.cd; (cd.extra ||= []).push(pid);
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
+  if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
   if (ev.target.id === 'faccam' || ev.target.id === 'facarch') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await facSubir(files); return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
