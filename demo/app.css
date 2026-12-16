@@ -468,3 +468,6 @@ tr.oc-en td{background:var(--olive-soft)}
 .fac-sin{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 0 10px}
 .fac-sin span{min-width:150px}
 .fac-sin select{max-width:260px;padding:4px 8px}
+.nota-mas{display:inline}.nota-mas summary{list-style:none}.nota-mas summary::-webkit-details-marker{display:none}
+.nota-mas summary{display:inline;cursor:pointer}.nota-mas summary b{text-decoration:underline;color:var(--ink);font-weight:600}
+.nota-mas[open] summary b{display:none}

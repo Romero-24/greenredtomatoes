@@ -588,6 +588,8 @@ async function leerLista(files) {
   } catch (e) { m.err = esRed(e) ? 'Sin internet no se puede leer la lista.' : /not found|404|Failed to send/i.test(errMsg(e)) ? 'La lectura de listas todavía no está instalada en Supabase.' : 'No se pudo leer la lista: ' + errMsg(e); }
   m.leyendo = false; if (S.modal === m) renderModal();
 }
+// Nota de la lectura: si es larga, se ve el inicio y el resto se abre con "más"
+function notaCorta(t) { t = String(t || '').trim(); if (t.length <= 180) return h(t); const c = t.slice(0, 180).replace(/\s+\S*$/, ''); return `<details class="nota-mas"><summary>${h(c)}<b>… más</b></summary>${h(t.slice(c.length))}</details>`; }
 function htmlLista(m) {
   const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la lista"></div>`).join('')}</div>` : '';
   const opts = pid => '<option value="">— No está / elegir —</option>' + activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+pid === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('');
@@ -597,7 +599,7 @@ function htmlLista(m) {
     : `<p class="muted small" style="margin:0">Revise que cada línea sea el producto correcto. Lo que no reconoció, elíjalo o déjelo sin marcar.</p>
      <div class="tbl-wrap lista-tbl"><table><thead><tr><th></th><th>En la lista dice</th><th>Producto</th><th class="r">Cantidad</th></tr></thead><tbody>
      ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><select data-li="pid|${i}" aria-label="Producto para ${h(it.texto)}">${opts(it.pid)}</select></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
-     </tbody></table></div>${m.obs ? `<p class="muted small" style="margin:0">${h(m.obs)}</p>` : ''}`;
+     </tbody></table></div>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Lista en papel"><h2>Lista en papel</h2>${fotos}${cuerpo}
    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>Poner ${n} en el carrito</button>` : ''}</div></div></div>`;
 }
@@ -780,7 +782,7 @@ function htmlFactura(m) {
     ${f.estado_pago === 'anulada' ? `<span class="neg">Anuló ${h(f.anulada_por)} · ${fCuando(f.anulada_en)} · ${h(f.motivo_anulacion)}</span>` : ''}
    </div>
    ${dif.length ? `<div class="flash warn small"><b>No cuadra con lo contado:</b><br>${dif.join('<br>')}</div>` : L ? '<div class="flash ok small">La factura cuadra con lo contado.</div>' : ''}
-   ${L?.items?.length ? `<details><summary class="small">${L.items.length} líneas leídas de la factura</summary><table class="small"><tbody>${L.items.map(i => `<tr><td>${h(i.texto)}</td><td class="r">${i.cantidad ?? '?'}</td><td class="r">${i.monto != null ? money(+i.monto) : ''}</td></tr>`).join('')}</tbody></table>${L.observaciones ? `<p class="muted small">${h(L.observaciones)}</p>` : ''}</details>` : ''}
+   ${L?.items?.length ? `<details><summary class="small">${L.items.length} líneas leídas de la factura</summary><table class="small"><tbody>${L.items.map(i => `<tr><td>${h(i.texto)}</td><td class="r">${i.cantidad ?? '?'}</td><td class="r">${i.monto != null ? money(+i.monto) : ''}</td></tr>`).join('')}</tbody></table>${L.observaciones ? `<p class="muted small">${notaCorta(L.observaciones)}</p>` : ''}</details>` : ''}
    <div class="thumbs big">${(f.fotos || []).map((p, i) => { const u = m.urls?.[i]; return /\.pdf$/i.test(p) ? (u ? `<a class="th" href="${u}" target="_blank" rel="noopener"><b>Abrir PDF</b></a>` : '<div class="th"><span class="muted small">PDF</span></div>')
      : u ? `<a class="th" href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="Foto ${i + 1} de la factura"></a>` : `<div class="th"><span class="muted small">${m.urls ? 'No se pudo cargar' : 'Cargando foto…'}</span></div>`; }).join('')}</div>
    ${f.estado_pago !== 'anulada' ? `<div class="row">
@@ -2229,7 +2231,7 @@ function cintaBox(cd) {
      ${conProducto.length ? `<div class="flash ok">Se llenaron <b>${Object.keys(cd.auto || {}).length}</b> productos con lo vendido según la cinta. Revíselos abajo y corrija si algo no cuadra.</div>` : ''}
      ${sinProducto.length ? `<details><summary class="small">${sinProducto.length} artículos de la cinta no son de inventario (comida del menú, etc.)</summary><div class="small muted" style="margin-top:6px">${sinProducto.map(i => h(i.texto) + (i.cantidad != null ? ' (' + i.cantidad + ')' : '')).join(' · ')}</div></details>` : ''}
      ${(L.anulados || []).length ? `<span class="small muted">Anulados: ${L.anulados.map(a => h(a.producto) + (a.cantidad ? ' (' + a.cantidad + ')' : '')).join(', ')}</span>` : ''}
-     ${L.observaciones ? `<span class="small muted">Nota de la lectura: ${h(L.observaciones)}</span>` : ''}
+     ${L.observaciones ? `<span class="small muted">Nota de la lectura: ${notaCorta(L.observaciones)}</span>` : ''}
      <div><button class="btn" data-act="cintaOtra">Tomar otra foto y volver a leer</button></div></div>` : ''}
   </div>`;
 }
