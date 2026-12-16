@@ -1224,9 +1224,11 @@ function camSVG(F, s) {
 // Debajo del camión: cuánto lleva y de qué (los 2 productos con más unidades)
 function camLlevaTxt(F, s) {
   const it = Object.entries(S.pedidos[F]?.[s] || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]);
-  if (!it.length) return 'Vacío';
-  const nom = it.slice(0, 2).map(([pid]) => S.P[pid]?.nombre || '?').join(', ');
-  return pedidoUnidades(F, s) + ' u · ' + nom + (it.length > 2 ? ' y ' + (it.length - 2) + ' más' : '');
+  if (!it.length) return '<div class="cam-l-t">Vacío</div>';
+  const fila = ([pid, n]) => `<div class="cam-l${+pid === S.dist.prod ? ' on' : ''}"><b>${n}</b> ${h(S.P[pid]?.nombre || '?')}</div>`;
+  const act = it.find(([pid]) => +pid === S.dist.prod); const otros = it.filter(x => x !== act);
+  const ver = (act ? [act] : []).concat(otros).slice(0, 3);
+  return `<div class="cam-l-t">${pedidoUnidades(F, s)} u · ${it.length} ${it.length === 1 ? 'producto' : 'productos'}</div>${ver.map(fila).join('')}${it.length > 3 ? `<div class="cam-l mas">y ${it.length - 3} más</div>` : ''}`;
 }
 function camHead(F, s, pasado) {
   const [st, stT] = estadoDist(F, s); const u = pedidoUnidades(F, s);
@@ -1304,7 +1306,7 @@ function refrescarCamion(s, pid) {
   S.suc.forEach(x => { const hh = 34 * camFrac(F, x.id); const f = $(`camf-${x.id}`); if (!f) return;
     f.setAttribute('y', 44 - hh); f.setAttribute('height', hh);
     const c = $(`camc-${x.id}`); c.setAttribute('d', `M36 ${44 - hh / 2}H110M55 ${44 - hh}V44M80 ${44 - hh}V44`); c.setAttribute('opacity', hh > 8 ? 1 : 0); });
-  const u = $(`camu-${s}`); if (u) u.textContent = camLlevaTxt(F, s);
+  const u = $(`camu-${s}`); if (u) u.innerHTML = camLlevaTxt(F, s);
   const hd = $(`camh-${s}`); if (hd) hd.innerHTML = camHead(F, s, pasado); const ca = $(`cama-${s}`); if (ca) ca.innerHTML = camAccion(F, s, pasado);
   const v = S.pedidos[F]?.[s]?.[pid]; const qq = $(`camq-${s}`); if (qq) qq.textContent = v ? ' · queda con ' + (R(s, pid) + v) : '';
   const it = $(`cpl-${pid}`); if (it && S.P[pid]) it.innerHTML = camItem(F, S.P[pid]);
