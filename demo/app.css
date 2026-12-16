@@ -484,3 +484,8 @@ tr.oc-en td{background:var(--olive-soft)}
 .ee-fila{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 6px;border-radius:10px}
 .ee-fila.dif{background:#FBF3E3}
 .ee-fila .paso-n{flex:none}
+.ee-add{position:relative}
+.ee-add input{width:100%}
+.ee-res{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;margin-top:6px;max-height:220px;overflow:auto;background:var(--surface)}
+.ee-op{text-align:left;padding:9px 12px;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer;font:inherit}
+.ee-op:hover,.ee-op:focus-visible{background:var(--olive-soft)}

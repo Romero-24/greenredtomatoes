@@ -598,22 +598,26 @@ function abrirEdEnv(s) {
 }
 function htmlEdEnv(m) {
   const EST = { armado: 'Armado', en_camino: 'En camino', entregado: 'Entregado', recibido: 'Recibido', con_diferencia: 'Recibido con diferencia' };
-  const bloque = (E, k) => { const pids = Object.keys(E.orig).map(Number).sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''));
-    const cambios = pids.filter(p => (+E.q[p] || 0) !== E.orig[p]).length;
+  const bloque = (E, k) => { const pids = Object.keys(E.orig).map(Number).sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''))
+      .concat((E.nuevos || []).filter(p => E.orig[p] == null));
+    const cambios = pids.filter(p => (+E.q[p] || 0) !== (E.orig[p] || 0)).length;
+    const bq = norm(E.buscar || ''); const res = bq ? activos().filter(p => norm(p.nombre).includes(bq) && !pids.includes(p.id)).slice(0, 8) : [];
+    const agregar = `<div class="ee-add"><input id="eebus-${k}" data-eebus="${k}" value="${h(E.buscar || '')}" placeholder="+ Agregar producto a este envío…" autocomplete="off" aria-label="Buscar producto para agregar a ${h(E.codigo)}">
+      ${bq ? `<div class="ee-res">${res.length ? res.map(p => `<button class="ee-op" data-act="eeAdd" data-v="${k}|${p.id}">${h(p.nombre)} <span class="muted small">${h(S.cats.find(c => c.id === p.categoria_id)?.nombre || '')}</span></button>`).join('') : '<span class="muted small">No hay productos con ese nombre.</span>'}</div>` : ''}</div>`;
     return `<div class="ee-env"><div class="row" style="justify-content:space-between;align-items:center"><b class="mono">${h(E.codigo)}</b><span class="pill neutral">${EST[E.estado] || h(E.estado)}</span></div>
-      <div class="ee-lista">${pids.map(p => { const v = +E.q[p] || 0; const dif = v !== E.orig[p];
-        return `<div class="ee-fila${dif ? ' dif' : ''}"><span>${h(S.P[p]?.nombre || 'Producto ' + p)}${dif ? ` <small class="muted">antes ${E.orig[p]}</small>` : ''}</span>
-          <div class="paso-n${v ? ' con' : ''}"><button data-act="eeMenos" data-v="${k}|${p}" aria-label="Uno menos">−</button><input data-ee="${k}|${p}" inputmode="numeric" value="${v}" aria-label="Cantidad de ${h(S.P[p]?.nombre || '')}"><button data-act="eeMas" data-v="${k}|${p}" aria-label="Uno más">+</button></div></div>`; }).join('')}</div>
+      <div class="ee-lista">${pids.map(p => { const v = +E.q[p] || 0; const dif = v !== (E.orig[p] || 0);
+        return `<div class="ee-fila${dif ? ' dif' : ''}"><span>${h(S.P[p]?.nombre || 'Producto ' + p)}${E.orig[p] == null ? ' <small class="pill ok">nuevo</small>' : dif ? ` <small class="muted">antes ${E.orig[p]}</small>` : ''}</span>
+          <div class="paso-n${v ? ' con' : ''}"><button data-act="eeMenos" data-v="${k}|${p}" aria-label="Uno menos">−</button><input data-ee="${k}|${p}" inputmode="numeric" value="${v}" aria-label="Cantidad de ${h(S.P[p]?.nombre || '')}"><button data-act="eeMas" data-v="${k}|${p}" aria-label="Uno más">+</button></div></div>`; }).join('')}</div>${agregar}
       <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="eeGuardar" data-v="${k}" ${cambios && !m.busy ? '' : 'disabled'}>${m.busy === k ? 'Guardando…' : cambios ? `Guardar ${cambios} cambio${cambios === 1 ? '' : 's'}` : 'Sin cambios'}</button></div></div>`; };
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Editar lo enviado"><h2>Editar lo enviado · ${h(sucNombre(m.s))}</h2>
-   <p class="muted small" style="margin:0">${fFecha(m.F)}. Lo que baje regresa a bodega y lo que suba sale de bodega. Si el envío ya se recibió, también se corrige lo recibido. Para agregar productos nuevos use el + del camión.</p>
+   <p class="muted small" style="margin:0">${fFecha(m.F)}. Lo que baje regresa a bodega y lo que suba sale de bodega. Si el envío ya se recibió, también se corrige lo recibido. Para agregar un producto que no venía, búsquelo abajo de cada envío.</p>
    ${m.envs.length ? m.envs.map(bloque).join('') : '<p class="muted">No hay envíos ese día.</p>'}
    ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cerrar</button></div></div></div>`;
 }
 async function eeGuardar(k) {
   const m = S.modal; const E = m.envs[+k]; if (!E || m.busy) return;
-  const items = Object.keys(E.orig).map(p => ({ producto_id: +p, cantidad: +E.q[p] || 0 })).filter(i => i.cantidad !== E.orig[i.producto_id]);
+  const items = [...new Set([...Object.keys(E.orig), ...(E.nuevos || []).map(String)])].map(p => ({ producto_id: +p, cantidad: +E.q[p] || 0 })).filter(i => i.cantidad !== (E.orig[i.producto_id] || 0));
   m.busy = k; m.err = ''; renderModal();
   try { const r = await rpc('editar_envio', { p_envio: E.id, p_items: items }); toast(r === 'eliminado' ? E.codigo + ' quedó vacío y se eliminó.' : E.codigo + ' corregido.');
     await cargarOficina(); if (S.modal === m) abrirEdEnv(m.s); }
@@ -2632,6 +2636,8 @@ document.addEventListener('click', async ev => {
       case 'dEdEnv': abrirEdEnv(v); return;
       case 'eeMas': case 'eeMenos': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; E.q[p] = Math.max(0, (+E.q[p] || 0) + (a === 'eeMas' ? 1 : -1)); renderModal(); return; }
       case 'eeGuardar': await eeGuardar(v); return;
+      case 'eeAdd': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; (E.nuevos ||= []).push(+p); E.q[p] = 1; E.buscar = ''; renderModal();
+        const el = document.querySelector(`[data-ee="${k}|${p}"]`); el?.focus(); el?.select(); el?.closest('.ee-fila')?.scrollIntoView({ block: 'nearest' }); return; }
       case 'dReg': { const F = S.dist.fecha; const ent = b.dataset.e === '1'; const u = sum(Object.values(S.miBorr[F]?.[v] || {}));
         confirmar(ent ? 'Ya se entregó' : 'Armar envío ahora', ent
           ? `Se registra que <b>${h(sucNombre(v))}</b> ya recibió estas <b>${u} unidades</b> el ${fFecha(F)}. Se descuentan de bodega. No se le vuelven a sumar a la sucursal si ya las contó en su cierre.`
@@ -2893,6 +2899,8 @@ function despues(k) {
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
+  if (ev.target.dataset?.eebus != null && S.modal?.tipo === 'edEnv') { const k = ev.target.dataset.eebus; const E = S.modal.envs[+k]; if (!E) return; const pos = ev.target.selectionStart;
+    E.buscar = ev.target.value; renderModal(); const el = $('eebus-' + k); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
   if (ev.target.dataset.buscar) {
     const t = ev.target.dataset.buscar, v = ev.target.value, id = ev.target.id, pos = ev.target.selectionStart;
     if (t === 'cdet') { const box = $('det-tabla'); if (box && S.modal?.det) box.innerHTML = detalleFilas(S.modal.det.filter(r => r.tenia || r.entro || r.vendio || r.contado || r.esperado), v); return; }
