@@ -138,10 +138,12 @@ async function entrar(userId) {
   if (perfil.rol === 'sucursal') { S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
   S.mode = 'office'; S.view = perfil.rol === 'duena' ? 'resumen' : (VIEW_INICIAL[perfil.enfoque] || 'ingreso');
   S.dist.tab = 'pedido';
+  const pos = posLeer(userId); if (pos) posAplicar(pos);
   render(); await cargarOficina(); suscribir();
+  if (pos?.y && pos.view === S.view) setTimeout(() => window.scrollTo(0, pos.y), 60);
   if (envioPendiente) { envioPendiente = null; toast('Ese QR es para recibir el envío en la tablet de la sucursal.'); }
 }
-async function salir() { pararCam(); store.set('perfil', null); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
+async function salir() { try { sessionStorage.removeItem(POS_K); } catch { } S.uid = null; pararCam(); store.set('perfil', null); await sb.removeAllChannels(); await sb.auth.signOut(); S.perfil = null; S.mode = 'login'; S.login = { user: '', err: '', busy: false }; render(); }
 
 // Usuario: solo el nombre (ej. "rebeca", "tablet.merliot"); se completa con el dominio de config.js. Los correos no tienen que existir.
 const aCorreo = u => { u = u.trim().toLowerCase(); return u.includes('@') ? u : u + '@' + (CFG.DOMINIO || 'example.com'); };
@@ -2309,6 +2311,23 @@ function imprimir(paquetes) {
 }
 
 /* =================== render =================== */
+// Al recargar la página se vuelve a la misma pantalla (solo en esta pestaña del navegador)
+const POS_K = 'grt-pos';
+function posGuardar() {
+  if (S.mode !== 'office' || !S.uid) return;
+  try { sessionStorage.setItem(POS_K, JSON.stringify({ uid: S.uid, view: S.view, y: window.scrollY,
+    dist: { vista: S.dist.vista, cat: S.dist.cat, suc: S.dist.suc, prod: S.dist.prod, fecha: S.dist.fecha }, armF: S.arm.fecha, envF: S.envF, ingCat: S.ing.cat })); } catch { }
+}
+function posLeer(uid) { S.uid = uid; try { const p = JSON.parse(sessionStorage.getItem(POS_K) || 'null'); return p && p.uid === uid ? p : null; } catch { return null; } }
+function posAplicar(p) {
+  if (typeof p.view === 'string') S.view = p.view;
+  const d = p.dist || {}; for (const k of ['vista', 'cat', 'suc', 'prod']) if (d[k] != null) S.dist[k] = d[k];
+  if (esFecha(d.fecha) && d.fecha >= hoy()) S.dist.fecha = d.fecha;
+  if (p.armF === 'pend' || (esFecha(p.armF) && p.armF >= hoy())) S.arm.fecha = p.armF;
+  if (esFecha(p.envF)) S.envF = p.envF; if (p.ingCat) S.ing.cat = p.ingCat;
+}
+addEventListener('pagehide', posGuardar);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') posGuardar(); });
 function render() {
   if (S.mode !== 'tablet' || (S.t.view !== 'scan' && S.t.view !== 'qr')) pararCam();
   if (S.met.charts.length && (S.mode !== 'office' || S.view !== 'metricas')) { S.met.charts.forEach(c => c.destroy()); S.met.charts = []; }
@@ -2320,6 +2339,7 @@ function render() {
   else app.innerHTML = tablet();
   if (window.JsBarcode) document.querySelectorAll('#app svg[data-code]').forEach(s => { try { JsBarcode(s, s.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2, background: '#ffffff', lineColor: '#111111' }); } catch { } });
   renderModal();
+  posGuardar();
   if (CAM && !CAM.v.isConnected) pararCam();
   if (S.mode === 'office' && S.view === 'metricas') dibujarMetricas();
   if (S.mode === 'tablet') { renderNet(); if (S.t.view === 'qr') iniciarCam(); if (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) { renderScanParts(); iniciarCam(); } if (S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) iniciarSelfie(); }
