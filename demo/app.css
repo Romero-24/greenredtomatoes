@@ -458,3 +458,9 @@ tr.oc-en td{background:var(--olive-soft)}
 .carro-q{font-size:16px;color:var(--ink)}
 .carro-x{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;width:26px;height:26px;border-radius:50%;cursor:pointer}
 .carro-x:hover{background:var(--sunk);color:var(--terra)}
+/* Lista en papel */
+.ing-lista-btn{white-space:nowrap}
+.modal.wide{max-width:760px;width:calc(100vw - 32px)}
+.lista-tbl{max-height:50vh;overflow:auto}
+.lista-tbl select{max-width:240px}
+.lista-sin td{background:#FBF3E3}

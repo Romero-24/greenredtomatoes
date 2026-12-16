@@ -521,7 +521,8 @@ function vIngreso() {
    <div class="row" style="align-items:flex-end">
     ${S.comprasOk ? `<div class="field" style="min-width:260px"><label for="ingcompra">Contra el pedido</label><select id="ingcompra" data-key="ing.compra"><option value="">Sin pedido (ingreso suelto)</option>${abiertas.map(c => `<option value="${c.id}"${comp?.id === c.id ? ' selected' : ''}>${h(c.codigo)} · ${h(c.proveedores?.nombre)}${c.fecha_esperada ? ' · llega ' + fFecha(c.fecha_esperada) : ''}</option>`).join('')}</select></div>` : ''}
     <div class="field" style="min-width:220px"><label for="prov">Proveedor</label><select id="prov" data-key="ing.prov" ${comp ? 'disabled' : ''}>${S.provs.map(p => `<option value="${p.id}"${+(comp ? comp.proveedor_id : S.ing.prov) === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select></div>
-    <div class="field" style="flex:1;min-width:200px"><label for="ingbuscar">Buscar</label><input id="ingbuscar" data-buscar="ing" value="${h(S.ing.buscar || '')}" placeholder="Escriba parte del nombre…" autocomplete="off"></div></div>
+    <div class="field" style="flex:1;min-width:200px"><label for="ingbuscar">Buscar</label><input id="ingbuscar" data-buscar="ing" value="${h(S.ing.buscar || '')}" placeholder="Escriba parte del nombre…" autocomplete="off"></div>
+    <div class="field"><label class="btn ing-lista-btn" for="inglista">${CARRO_FOTO} Llenar con foto de la lista</label><input type="file" id="inglista" accept="image/*" multiple hidden></div></div>
    ${comp ? `<div class="note small">Mostrando lo del pedido <b>${h(comp.codigo)}</b>. Si llegó algo que no estaba en el pedido, búsquelo arriba.</div>` : `<div class="chips">${S.ppOk ? `<button class="chip" data-act="ingcat" data-v="prov" aria-pressed="${S.ing.cat === 'prov'}">Productos de ${h(S.provs.find(p => p.id === +S.ing.prov)?.nombre || 'este proveedor')}</button>` : ''}${S.cats.map(c => `<button class="chip" data-act="ingcat" data-v="${c.id}" aria-pressed="${S.ing.cat === c.id || (!S.ppOk && S.ing.cat === 'prov' && c.id === S.cats[0]?.id)}">${h(c.nombre)}</button>`).join('')}</div>`}
    <div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Sueltas en bodega</th>${comp ? '<th class="r">Pedido</th><th class="r">Ya llegó</th>' : ''}<th class="r">Unidades que llegaron</th></tr></thead><tbody>
    ${list.map(p => `<tr><td>${prodCell(p, isOwner() ? (S.costos[p.id] == null ? '<span style="color:var(--mustard)">Sin costo registrado</span>' : 'Costo ' + money(S.costos[p.id])) : '')}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>${comp ? `<td class="r num">${pedido[p.id] ?? '<span class="muted">—</span>'}</td><td class="r num muted">${rec[p.id] || 0}</td>` : ''}<td class="r">${stepper('ing.qty.' + p.id, S.ing.qty[p.id])}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${S.ing.cat === 'prov' && S.ppOk && !comp && !S.ing.buscar ? 'Este proveedor todavía no tiene productos. Búsquelos arriba.' : 'Sin productos.'}</td></tr>`}
@@ -551,6 +552,50 @@ function refrescarCarro(pid) {
     ahora.animate(antes ? [{ background: 'var(--olive-soft)' }, { background: 'transparent' }] : [{ transform: 'translateY(-8px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: antes ? 600 : 300, easing: 'ease-out' });
     $('carroico')?.animate([{ transform: 'none' }, { transform: 'rotate(-12deg) scale(1.15)' }, { transform: 'none' }], { duration: 350 });
   }
+}
+// Llenar el ingreso con la foto de una lista en papel: se lee con Claude, se revisa y se pone en el carrito
+const CARRO_FOTO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:4px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+async function leerLista(files) {
+  files = files.slice(0, 4);
+  const m = S.modal = { tipo: 'lista', leyendo: true, err: '', fotos: [], items: [], obs: '' }; renderModal();
+  try {
+    const rutas = [];
+    for (const f of files) {
+      const c = await comprimir(f, 2200, 0.85); m.fotos.push(c.url); renderModal();
+      const path = `listas/${hoy()}/${crypto.randomUUID()}.jpg`;
+      const { error } = await sb.storage.from('facturas').upload(path, b64aBlob(c.data), { contentType: 'image/jpeg', upsert: false });
+      if (error) throw error; rutas.push(path);
+    }
+    const { data, error } = await sb.functions.invoke('leer-lista', { body: { fotos: rutas, proveedor_id: ingProv() || null } });
+    if (error) throw error;
+    if (data?.error) m.err = data.error;
+    else if (!data?.lectura?.legible) m.err = 'No se pudo leer una lista de productos en la foto. Tómela otra vez, de frente y con buena luz.';
+    else {
+      m.items = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && +it.cantidad > 0 }));
+      m.obs = data.lectura.observaciones || '';
+      if (!m.items.length) m.err = 'La lista no tiene productos con cantidad.';
+    }
+  } catch (e) { m.err = esRed(e) ? 'Sin internet no se puede leer la lista.' : /not found|404|Failed to send/i.test(errMsg(e)) ? 'La lectura de listas todavía no está instalada en Supabase.' : 'No se pudo leer la lista: ' + errMsg(e); }
+  m.leyendo = false; if (S.modal === m) renderModal();
+}
+function htmlLista(m) {
+  const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la lista"></div>`).join('')}</div>` : '';
+  const opts = pid => '<option value="">— No está / elegir —</option>' + activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+pid === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('');
+  const n = m.items.filter(it => it.usar && it.pid && +it.cant > 0).length;
+  const cuerpo = m.leyendo ? '<div class="flash warn">Leyendo la lista… tarda unos segundos.</div>'
+    : m.err ? `<div class="err">${h(m.err)}</div>`
+    : `<p class="muted small" style="margin:0">Revise que cada línea sea el producto correcto. Lo que no reconoció, elíjalo o déjelo sin marcar.</p>
+     <div class="tbl-wrap lista-tbl"><table><thead><tr><th></th><th>En la lista dice</th><th>Producto</th><th class="r">Cantidad</th></tr></thead><tbody>
+     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><select data-li="pid|${i}" aria-label="Producto para ${h(it.texto)}">${opts(it.pid)}</select></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
+     </tbody></table></div>${m.obs ? `<p class="muted small" style="margin:0">${h(m.obs)}</p>` : ''}`;
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Lista en papel"><h2>Lista en papel</h2>${fotos}${cuerpo}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>Poner ${n} en el carrito</button>` : ''}</div></div></div>`;
+}
+function listaPoner() {
+  const m = S.modal; let n = 0;
+  for (const it of m.items) if (it.usar && it.pid && +it.cant > 0) { S.ing.qty[it.pid] = String(Math.round(+it.cant)); n++; }
+  S.modal = null; render(); toast(n + (n === 1 ? ' producto quedó' : ' productos quedaron') + ' en el carrito. Revise contra lo que llegó.');
+  setTimeout(() => $('ingcarro')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
 }
 /* ---------- facturas de compra ---------- */
 const FORMA = { credito: 'Crédito', efectivo: 'Efectivo', transferencia: 'Transferencia' };
@@ -2302,6 +2347,7 @@ function renderModal() {
   if (m.tipo === 'corregir') { el.innerHTML = htmlCorregir(m); return; }
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
+  if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
   if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
   if (m.tipo === 'cobro') { el.innerHTML = htmlCobro(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
@@ -2382,6 +2428,7 @@ document.addEventListener('click', async ev => {
       case 'view': S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
+      case 'listaPoner': listaPoner(); return;
       case 'ingQuitar': delete S.ing.qty[v]; break;
       case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
       case 'facLeer': await facLeer(); return;
@@ -2793,6 +2840,10 @@ document.addEventListener('change', async ev => {
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
   if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
+  if (ev.target.id === 'inglista') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
+  if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
+    if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { it.pid = ev.target.value; if (it.pid && +it.cant > 0) it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
+    renderModal(); return; }
   if (ev.target.id === 'faccam' || ev.target.id === 'facarch') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await facSubir(files); return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
     const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
