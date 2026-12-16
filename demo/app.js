@@ -435,8 +435,8 @@ function vInvSuc() {
    <div class="row" style="gap:10px;flex-wrap:wrap"><input id="invbuscar" data-buscar="inv" value="${h(I.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
     <div class="seg2" role="group" aria-label="Productos"><button data-act="invTodos" data-v="0" aria-pressed="${!I.todos}">Con existencia</button><button data-act="invTodos" data-v="1" aria-pressed="${!!I.todos}">Todo el catálogo</button></div>
     ${hayMP() ? `<div class="seg2" role="group" aria-label="Tipo de producto">${[['todo', 'Todo'], ['ret', 'Retail y cocina'], ['mp', 'Materia prima']].map(([k, t]) => `<button data-act="invGrupo" data-v="${k}" aria-pressed="${grupo === k}">${t}</button>`).join('')}</div>` : ''}</div>
-   <div class="inv-foto"><div><b>Llenar con foto</b><span class="muted small">Tome o suba foto de la hoja de inventario (o de la pantalla del Excel) y la app pone lo contado de ${h(sucNombre(I.suc))}.</span></div>
-    <input id="invcolumna" data-key="inv.columna" value="${h(I.columna || '')}" placeholder="Columna a leer (opcional): ej. Invent final" aria-label="Columna a leer" autocomplete="off">
+   <div class="inv-foto"><b>Llenar con foto</b>
+    <input id="invcolumna" data-key="inv.columna" value="${h(I.columna || '')}" placeholder="Columna (opcional)" aria-label="Columna a leer" autocomplete="off">
     <div class="row" style="gap:8px;flex-wrap:nowrap"><label class="btn primary ing-lista-btn" for="invfotocam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="invfoto">Subir foto</label></div>
     <input type="file" id="invfotocam" accept="image/*" capture="environment" hidden><input type="file" id="invfoto" accept="image/*" multiple hidden></div>
    ${I.suc === 'soho' && grupo !== 'ret' && hayMP() ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b> (ahí está la cocina). Cárguela en Cascadas.</div>' : ''}
@@ -640,10 +640,10 @@ function htmlLista(m) {
   const n = m.items.filter(vale).length;
   const cuerpo = m.leyendo ? '<div class="flash warn">Leyendo la lista… tarda unos segundos.</div>'
     : m.err ? `<div class="err">${h(m.err)}</div>`
-    : `<p class="muted small" style="margin:0">Revise que cada línea sea el producto correcto. Lo que no reconoció, elíjalo o déjelo sin marcar.</p>
+    : `
      <div class="tbl-wrap lista-tbl"><table><thead><tr><th></th><th>En la lista dice</th><th>Producto</th><th class="r">Cantidad</th></tr></thead><tbody>
-     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><select data-li="pid|${i}" aria-label="Producto para ${h(it.texto)}">${opts(it.pid)}</select></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
-     </tbody></table></div>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
+     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><input class="li-prod" list="li-prods" data-li="pid|${i}" value="${h(S.P[it.pid]?.nombre || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Producto para ${h(it.texto)}"></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
+     </tbody></table></div><datalist id="li-prods">${activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${m.destino === 'inv' ? 'Inventario con foto' : 'Lista en papel'}"><h2>${m.destino === 'inv' ? 'Inventario de ' + h(sucNombre(m.suc)) + ' con foto' : 'Lista en papel'}</h2>${fotos}${cuerpo}
    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>${m.destino === 'inv' ? `Poner ${n} en Contado` : `Poner ${n} en el carrito`}</button>` : ''}</div></div></div>`;
 }
@@ -2955,7 +2955,7 @@ document.addEventListener('change', async ev => {
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
-    if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { it.pid = ev.target.value; if (it.pid && +it.cant > 0) it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
+    if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { const t = norm(ev.target.value.trim()); const p = activos().find(x => norm(x.nombre) === t); it.pid = p ? p.id : ''; if (it.pid && it.cant !== '') it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
     renderModal(); return; }
   if (ev.target.dataset?.facit != null && S.ing.fac?.lectura) { const it = S.ing.fac.lectura.items?.[+ev.target.dataset.facit]; if (!it) return;
     if (ev.target.value === 'no') it.ignorar = true; else if (ev.target.value) { it.producto_id = +ev.target.value; it.elegido = true; } facRefrescar(); return; }

@@ -491,5 +491,6 @@ tr.oc-en td{background:var(--olive-soft)}
 .ee-op:hover,.ee-op:focus-visible{background:var(--olive-soft)}
 /* Inventario: llenar con foto */
 .inv-foto{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px dashed var(--line);border-radius:14px;padding:10px 14px}
-.inv-foto>div:first-child{display:flex;flex-direction:column;flex:1;min-width:200px}
-.inv-foto input{flex:1;min-width:200px;max-width:300px}
+
+.inv-foto input{flex:1;min-width:160px;max-width:240px}
+.li-prod{width:100%;min-width:180px}
