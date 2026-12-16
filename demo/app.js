@@ -636,12 +636,18 @@ function facDifs() {
   const out = []; const prov = ingProv();
   if (L.proveedor_id != null && L.proveedor_id !== prov) out.push(`La factura parece ser de <b>${h(S.provs.find(p => p.id === L.proveedor_id)?.nombre || L.proveedor_texto || '')}</b>`);
   if (L.total != null && numFac(F.total) > 0 && Math.abs(+L.total - numFac(F.total)) > 0.009) out.push(`La factura dice ${money(+L.total)} y se anotó ${money(numFac(F.total))}`);
-  const fac = {}; for (const it of L.items || []) if (it.producto_id != null) fac[it.producto_id] = (fac[it.producto_id] || 0) + (+it.cantidad || 0);
+  const fac = {}; for (const it of L.items || []) if (it.producto_id != null && !it.ignorar) fac[it.producto_id] = (fac[it.producto_id] || 0) + (+it.cantidad || 0);
   if ((L.items || []).length) {
     const ids = new Set([...Object.keys(fac), ...Object.keys(S.ing.qty).filter(k => +S.ing.qty[k] > 0)].map(Number));
     for (const pid of ids) { const a = fac[pid] || 0, b = +S.ing.qty[pid] || 0; if (a !== b) out.push(`${h(S.P[pid]?.nombre || 'Producto ' + pid)}: factura ${a}, contado ${b}`); }
-    const sin = (L.items || []).filter(i => i.producto_id == null);
-    if (sin.length) out.push(`Sin identificar: ${sin.map(i => h(i.texto) + (i.cantidad != null ? ' (' + i.cantidad + ')' : '')).join(', ')}`);
+    // Lo que la lectura no reconoció: se elige el producto aquí y la diferencia falsa desaparece
+    const sin = (L.items || []).map((it, i) => [it, i]).filter(([it]) => it.producto_id == null && !it.ignorar);
+    if (sin.length) {
+      const mios = new Set(S.pp.filter(x => x.proveedor_id === prov).map(x => x.producto_id));
+      const ord = activos().slice().sort((a, b) => (mios.has(b.id) - mios.has(a.id)) || a.nombre.localeCompare(b.nombre));
+      const opts = '<option value="">¿Qué producto es?</option>' + ord.map(p => `<option value="${p.id}">${h(p.nombre)}${mios.size && mios.has(p.id) ? ' ★' : ''}</option>`).join('') + '<option value="no">No es de este ingreso</option>';
+      out.push('<b>Sin identificar</b> (elija cuál es):' + sin.map(([it, i]) => `<div class="fac-sin"><span>“${h(it.texto)}”${it.cantidad != null ? ' · ' + it.cantidad : ''}</span><select data-facit="${i}" aria-label="Producto para ${h(it.texto)}">${opts}</select></div>`).join(''));
+    }
   }
   return out;
 }
@@ -709,7 +715,7 @@ async function facLeer() {
 }
 function facPayload() {
   const F = S.ing.fac;
-  return { numero: F.numero.trim() || null, fecha: F.fecha || null, total: +numFac(F.total).toFixed(2), fotos: F.fotos.map(f => f.path), lectura: F.lectura,
+  return { numero: F.numero.trim() || null, fecha: F.fecha || null, total: +numFac(F.total).toFixed(2), fotos: F.fotos.map(f => f.path), lectura: F.lectura && { ...F.lectura, items: (F.lectura.items || []).filter(i => !i.ignorar), ignorados: (F.lectura.items || []).filter(i => i.ignorar).map(i => i.texto) },
     forma_pago: F.forma, vence: F.forma === 'credito' ? F.vence : null, referencia: F.forma === 'transferencia' ? (F.ref.trim() || null) : null };
 }
 function facResumen() {
@@ -2869,6 +2875,8 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
     if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { it.pid = ev.target.value; if (it.pid && +it.cant > 0) it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
     renderModal(); return; }
+  if (ev.target.dataset?.facit != null && S.ing.fac?.lectura) { const it = S.ing.fac.lectura.items?.[+ev.target.dataset.facit]; if (!it) return;
+    if (ev.target.value === 'no') it.ignorar = true; else if (ev.target.value) { it.producto_id = +ev.target.value; it.elegido = true; } facRefrescar(); return; }
   if (ev.target.id === 'faccam' || ev.target.id === 'facarch') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await facSubir(files); return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
     const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;

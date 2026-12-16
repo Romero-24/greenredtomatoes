@@ -464,3 +464,7 @@ tr.oc-en td{background:var(--olive-soft)}
 .lista-tbl{max-height:50vh;overflow:auto}
 .lista-tbl select{max-width:240px}
 .lista-sin td{background:#FBF3E3}
+/* Factura: emparejar líneas sin identificar */
+.fac-sin{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 0 10px}
+.fac-sin span{min-width:150px}
+.fac-sin select{max-width:260px;padding:4px 8px}
