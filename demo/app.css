@@ -446,3 +446,15 @@ tr.oc-en td{background:var(--olive-soft)}
 .tj-pie b{font-size:16px}
 .cam-ctl .ped-in:focus::placeholder,.paso-n input:focus::placeholder{color:transparent}
 .cam-ctl .ped-in:focus{outline:2px solid var(--olive);outline-offset:1px}
+/* Carrito del ingreso */
+.carro{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px}
+.carro-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.carro-ico{position:relative;display:inline-flex;color:var(--ink)}
+.carro-n{position:absolute;top:-7px;right:-9px;min-width:18px;height:18px;border-radius:9px;background:var(--terra);color:#fff;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.carro-vacio{color:var(--muted);font-size:13px;margin-top:6px}
+.carro-l{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;margin-top:10px}
+.carro-i{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:6px 8px 6px 12px}
+.carro-nom{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.carro-q{font-size:16px;color:var(--ink)}
+.carro-x{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;width:26px;height:26px;border-radius:50%;cursor:pointer}
+.carro-x:hover{background:var(--sunk);color:var(--terra)}

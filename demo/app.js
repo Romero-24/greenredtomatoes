@@ -526,6 +526,7 @@ function vIngreso() {
    <div class="tbl-wrap"><table><thead><tr><th>Producto</th><th class="r">Sueltas en bodega</th>${comp ? '<th class="r">Pedido</th><th class="r">Ya llegó</th>' : ''}<th class="r">Unidades que llegaron</th></tr></thead><tbody>
    ${list.map(p => `<tr><td>${prodCell(p, isOwner() ? (S.costos[p.id] == null ? '<span style="color:var(--mustard)">Sin costo registrado</span>' : 'Costo ' + money(S.costos[p.id])) : '')}</td><td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>${comp ? `<td class="r num">${pedido[p.id] ?? '<span class="muted">—</span>'}</td><td class="r num muted">${rec[p.id] || 0}</td>` : ''}<td class="r">${stepper('ing.qty.' + p.id, S.ing.qty[p.id])}</td></tr>`).join('') || `<tr><td colspan="5" class="muted">${S.ing.cat === 'prov' && S.ppOk && !comp && !S.ing.buscar ? 'Este proveedor todavía no tiene productos. Búsquelos arriba.' : 'Sin productos.'}</td></tr>`}
    </tbody></table></div>
+   <div class="carro" id="ingcarro">${carroIng()}</div>
    ${pideFactura() ? facBox() : ''}
    <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px"><span class="muted" id="ingtot">${cnt} productos · ${tot} unidades</span>${ingBoton()}</div>
   </section>
@@ -533,6 +534,24 @@ function vIngreso() {
   ${S.ingresos.map(i => `<tr><td>${fCuando(i.cerrado_en)}</td><td>${h(i.proveedores?.nombre)}${i.compra_id ? ` <span class="muted small">· ${h(S.compras.find(c => c.id === i.compra_id)?.codigo || 'pedido')}</span>` : ''}</td><td class="r">${i.ingreso_items.length}</td><td class="r">${sum(i.ingreso_items.map(x => x.unidades)).toLocaleString('es')}</td><td>${h(i.cerrado_por)}</td>${S.facturasOk ? `<td class="r">${facDeIngreso(i.id)}</td>` : ''}</tr>`).join('')}</tbody></table></div></section>`;
 }
 
+// Carrito del ingreso: todo lo que ya tiene cantidad, aunque no se vea en la lista de arriba
+const CARRO_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L21 7H6"/></svg>';
+function carroIng() {
+  const it = Object.entries(S.ing.qty).filter(([, n]) => +n > 0).map(([pid, n]) => [pid, +n]);
+  const tot = sum(it.map(x => x[1]));
+  const cab = `<div class="carro-h"><span class="carro-ico" id="carroico">${CARRO_SVG}<span class="carro-n">${it.length}</span></span><b>Lo que va en este ingreso</b><span class="muted small">${it.length ? it.length + (it.length === 1 ? ' producto · ' : ' productos · ') + tot + ' unidades' : ''}</span></div>`;
+  if (!it.length) return cab + '<div class="carro-vacio">Todavía no hay productos. Ponga las unidades que llegaron y aparecen aquí.</div>';
+  return cab + `<div class="carro-l">${it.map(([pid, n]) => `<div class="carro-i" data-carro="${pid}"><span class="carro-nom">${h(S.P[pid]?.nombre || 'Producto ' + pid)}</span><b class="carro-q">${n}</b><button class="carro-x" data-act="ingQuitar" data-v="${pid}" aria-label="Quitar ${h(S.P[pid]?.nombre || '')}">×</button></div>`).join('')}</div>`;
+}
+function refrescarCarro(pid) {
+  const c = $('ingcarro'); if (!c) return; const antes = !!c.querySelector(`[data-carro="${pid}"]`);
+  c.innerHTML = carroIng();
+  const ahora = c.querySelector(`[data-carro="${pid}"]`);
+  if (ahora && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    ahora.animate(antes ? [{ background: 'var(--olive-soft)' }, { background: 'transparent' }] : [{ transform: 'translateY(-8px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: antes ? 600 : 300, easing: 'ease-out' });
+    $('carroico')?.animate([{ transform: 'none' }, { transform: 'rotate(-12deg) scale(1.15)' }, { transform: 'none' }], { duration: 350 });
+  }
+}
 /* ---------- facturas de compra ---------- */
 const FORMA = { credito: 'Crédito', efectivo: 'Efectivo', transferencia: 'Transferencia' };
 const PAGO_PILL = { por_pagar: '<span class="pill warn">Por pagar</span>', vencida: '<span class="pill bad">Vencida</span>', por_confirmar: '<span class="pill warn">Por confirmar</span>',
@@ -2316,7 +2335,7 @@ const POS_K = 'grt-pos';
 function posGuardar() {
   if (S.mode !== 'office' || !S.uid) return;
   try { sessionStorage.setItem(POS_K, JSON.stringify({ uid: S.uid, view: S.view, y: window.scrollY,
-    dist: { vista: S.dist.vista, cat: S.dist.cat, suc: S.dist.suc, prod: S.dist.prod, fecha: S.dist.fecha }, armF: S.arm.fecha, envF: S.envF, ingCat: S.ing.cat })); } catch { }
+    dist: { vista: S.dist.vista, cat: S.dist.cat, suc: S.dist.suc, prod: S.dist.prod, fecha: S.dist.fecha }, armF: S.arm.fecha, envF: S.envF, ingCat: S.ing.cat, ing: { compra: S.ing.compra, prov: S.ing.prov, qty: S.ing.qty } })); } catch { }
 }
 function posLeer(uid) { S.uid = uid; try { const p = JSON.parse(sessionStorage.getItem(POS_K) || 'null'); return p && p.uid === uid ? p : null; } catch { return null; } }
 function posAplicar(p) {
@@ -2325,6 +2344,7 @@ function posAplicar(p) {
   if (esFecha(d.fecha) && d.fecha >= hoy()) S.dist.fecha = d.fecha;
   if (p.armF === 'pend' || (esFecha(p.armF) && p.armF >= hoy())) S.arm.fecha = p.armF;
   if (esFecha(p.envF)) S.envF = p.envF; if (p.ingCat) S.ing.cat = p.ingCat;
+  if (p.ing?.qty && typeof p.ing.qty === 'object') { S.ing.qty = Object.fromEntries(Object.entries(p.ing.qty).filter(([k, n]) => /^\d+$/.test(k) && +n > 0)); if (p.ing.compra != null) S.ing.compra = p.ing.compra; if (p.ing.prov != null) S.ing.prov = p.ing.prov; }
 }
 addEventListener('pagehide', posGuardar);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') posGuardar(); });
@@ -2362,6 +2382,7 @@ document.addEventListener('click', async ev => {
       case 'view': S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
+      case 'ingQuitar': delete S.ing.qty[v]; break;
       case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
       case 'facLeer': await facLeer(); return;
       case 'facForma': S.ing.fac.forma = v; break;
@@ -2731,7 +2752,7 @@ function despues(k) {
     document.querySelector(`[data-row="${k.split('.')[3]}"]`)?.classList.toggle('done', getKey(k) !== '');
     const go = $('cdgo'); if (go) { go.disabled = done < prods.length; go.textContent = done < prods.length ? `Faltan ${prods.length - done} por contar` : 'Revisar y cerrar'; }
     document.querySelectorAll('[data-act="cdcat"]').forEach(c => { const ps = prods.filter(p => p.categoria_id === c.dataset.v); c.textContent = `${S.cats.find(x => x.id === c.dataset.v)?.nombre} · ${ps.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length}/${ps.length}`; }); }
-  if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; facRefrescar(); }
+  if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; facRefrescar(); refrescarCarro(k.split('.')[2]); }
   if (k.startsWith('ing.fac.')) facRefrescar();
   if (k === 't.cd.pef' || k === 't.cd.pta' || k === 't.cd.cinta') { const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); }
   if (k.startsWith('oc.qty')) { const el = Object.entries(S.oc.qty).filter(([, n]) => +n > 0); const est = sum(el.map(([pid, n]) => +n * (S.costos[pid] || 0)));
