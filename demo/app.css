@@ -382,7 +382,7 @@ tr.oc-en td{background:var(--olive-soft)}
 .cam-truck{transition:transform .85s cubic-bezier(.5,0,.9,.4)}
 .cam-truck.va{transform:translateX(190px)}
 .camion.cam-listo .cam-svg{opacity:.55}
-.cam-tot{font-size:12px;color:var(--muted);text-align:center}
+.cam-tot{font-size:12px;color:var(--muted);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cam-ctl{display:flex;gap:6px;justify-content:center;align-items:center;margin-top:8px}
 .cam-ctl .btn{width:40px;height:40px;padding:0;font-size:20px;line-height:1}
 .cam-ctl .ped-in{width:58px;height:40px;text-align:center;font-size:17px}
@@ -439,3 +439,5 @@ tr.oc-en td{background:var(--olive-soft)}
 .tj-r{font-size:11px;color:var(--muted)}
 .tj-pie{border-bottom:0;background:var(--sunk)}
 .tj-pie b{font-size:16px}
+.cam-ctl .ped-in:focus::placeholder,.paso-n input:focus::placeholder{color:transparent}
+.cam-ctl .ped-in:focus{outline:2px solid var(--olive);outline-offset:1px}

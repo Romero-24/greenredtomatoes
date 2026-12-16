@@ -1221,6 +1221,13 @@ function camSVG(F, s) {
    <rect x="102" y="11" width="8" height="5" rx="1" fill="${colorSuc(s)}"/></g></g>
    <g id="camd-${s}" opacity="0"><path d="M6 14v34h18" stroke="var(--terra)" stroke-width="2.5" fill="none"/><rect x="9" y="24" width="14" height="11" fill="#E9B44C" stroke="#9A6A12" stroke-width=".6"/><rect x="9" y="35" width="14" height="12" fill="#F3D88E" stroke="#9A6A12" stroke-width=".6"/><circle cx="10" cy="54" r="4" fill="#2A2A20"/><circle cx="22" cy="54" r="4" fill="#2A2A20"/></g></svg>`;
 }
+// Debajo del camión: cuánto lleva y de qué (los 2 productos con más unidades)
+function camLlevaTxt(F, s) {
+  const it = Object.entries(S.pedidos[F]?.[s] || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]);
+  if (!it.length) return 'Vacío';
+  const nom = it.slice(0, 2).map(([pid]) => S.P[pid]?.nombre || '?').join(', ');
+  return pedidoUnidades(F, s) + ' u · ' + nom + (it.length > 2 ? ' y ' + (it.length - 2) + ' más' : '');
+}
 function camHead(F, s, pasado) {
   const [st, stT] = estadoDist(F, s); const u = pedidoUnidades(F, s);
   const der = st === 'armado' ? '<span class="cam-ok">✓ Armado</span>' : st === 'listo' ? '<span class="cam-ok">✓ Lista</span>' : '';
@@ -1252,7 +1259,7 @@ function cuerpoCamiones(F, prods, pasado, bloq) {
   const camiones = S.suc.map(s => `<div class="camion ${envioDe(s.id, F) || listoDe(F, s.id) ? 'cam-listo' : ''}" id="cam-${s.id}" aria-pressed="${S.dist.ver === s.id}">
      <div class="cam-h" id="camh-${s.id}">${camHead(F, s.id, pasado)}</div>
      <button class="cam-svg" data-act="dVerCam" data-v="${s.id}" aria-label="Ver lo que lleva ${h(s.nombre)}">${camSVG(F, s.id)}</button>
-     <div class="cam-tot" id="camu-${s.id}">${pedidoUnidades(F, s.id)} u · ${camProdTxt(F, s.id)}</div>
+     <div class="cam-tot" id="camu-${s.id}">${camLlevaTxt(F, s.id)}</div>
      ${camPie(F, s.id, pid, bloq(s.id))}<div id="cama-${s.id}">${camAccion(F, s.id, pasado)}</div></div>`).join('');
   const ver = S.dist.ver && S.suc.some(s => s.id === S.dist.ver) ? S.dist.ver : null;
   const det = ver ? (() => { const f = Object.entries(S.pedidos[F]?.[ver] || {}).filter(([, n]) => +n > 0).map(([id, n]) => [S.P[id]?.nombre || '?', n]).sort((a, b) => a[0].localeCompare(b[0]));
@@ -1297,7 +1304,7 @@ function refrescarCamion(s, pid) {
   S.suc.forEach(x => { const hh = 34 * camFrac(F, x.id); const f = $(`camf-${x.id}`); if (!f) return;
     f.setAttribute('y', 44 - hh); f.setAttribute('height', hh);
     const c = $(`camc-${x.id}`); c.setAttribute('d', `M36 ${44 - hh / 2}H110M55 ${44 - hh}V44M80 ${44 - hh}V44`); c.setAttribute('opacity', hh > 8 ? 1 : 0); });
-  const u = $(`camu-${s}`); if (u) u.textContent = `${pedidoUnidades(F, s)} u · ${camProdTxt(F, s)}`;
+  const u = $(`camu-${s}`); if (u) u.textContent = camLlevaTxt(F, s);
   const hd = $(`camh-${s}`); if (hd) hd.innerHTML = camHead(F, s, pasado); const ca = $(`cama-${s}`); if (ca) ca.innerHTML = camAccion(F, s, pasado);
   const v = S.pedidos[F]?.[s]?.[pid]; const qq = $(`camq-${s}`); if (qq) qq.textContent = v ? ' · queda con ' + (R(s, pid) + v) : '';
   const it = $(`cpl-${pid}`); if (it && S.P[pid]) it.innerHTML = camItem(F, S.P[pid]);
@@ -2318,6 +2325,8 @@ function render() {
 
 /* =================== acciones =================== */
 async function rpc(nombre, args) { return q(sb.rpc(nombre, args)); }
+// Al tocar una cantidad se selecciona entera para escribir encima
+document.addEventListener('focusin', ev => { if (ev.target.dataset?.ped) setTimeout(() => { try { ev.target.select(); } catch {} }, 0); });
 document.addEventListener('click', async ev => {
   const b = ev.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act, v = b.dataset.v;
   if (a === 'mCancelBg' && ev.target !== b) return;
