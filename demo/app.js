@@ -422,7 +422,8 @@ function vInvSuc() {
   const I = S.inv; if (!I.suc) I.suc = S.suc[0]?.id;
   const ex = S.exist[I.suc] || {}; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
   const grupo = hayMP() ? (I.grupo || 'todo') : 'todo';
-  const prods = S.prods.filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
+  const sinMP = I.suc === 'soho'; // la materia prima de Soho se lleva en Cascadas
+  const prods = S.prods.filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => !sinMP || !esMP(p) || ex[p.id]).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
     .sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre));
   const tot = Object.entries(ex).reduce((a, [pid, n]) => ({ u: a.u + Math.max(0, n), v: a.v + Math.max(0, n) * (S.costos[pid] || 0) }), { u: 0, v: 0 });
   const nCambios = Object.values(I.vals).filter(v => v !== '').length;
@@ -439,10 +440,10 @@ function vInvSuc() {
     <input id="invcolumna" data-key="inv.columna" value="${h(I.columna || '')}" placeholder="Columna (opcional)" aria-label="Columna a leer" autocomplete="off">
     <div class="row" style="gap:8px;flex-wrap:nowrap"><label class="btn primary ing-lista-btn" for="invfotocam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="invfoto">Subir foto</label></div>
     <input type="file" id="invfotocam" accept="image/*" capture="environment" hidden><input type="file" id="invfoto" accept="image/*" multiple hidden></div>
-   ${I.suc === 'soho' && grupo !== 'ret' && hayMP() ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b> (ahí está la cocina). Cárguela en Cascadas.</div>' : ''}
+   ${sinMP && grupo === 'mp' && hayMP() ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b> (ahí está la cocina). Cárguela en Cascadas.</div>' : ''}
    <div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Sistema</th><th class="r">Contado</th><th class="r">Diferencia</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
     ${prods.map(p => { const n = ex[p.id] || 0; const v = I.vals[p.id] ?? ''; const d = v === '' ? null : +v - n;
-      return `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td><td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td>${isOwner() ? `<td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
+      return `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td><td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td>${isOwner() ? `<td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${sinMP && grupo === 'mp' && !I.buscar ? 'Se carga en Cascadas.' : I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
    </tbody></table></div>
    <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field" style="flex:1;min-width:220px;max-width:460px"><label for="invmotivo">Motivo del ajuste</label><input id="invmotivo" data-key="inv.motivo" value="${h(I.motivo)}" placeholder="Ej. Inventario inicial con la dueña"></div>
     <button class="btn primary" id="invbtn" data-act="invGuardar" ${nCambios ? '' : 'disabled'}>${nCambios ? `Guardar ajuste (${nCambios} ${nCambios === 1 ? 'producto' : 'productos'})` : 'Anote lo contado para ajustar'}</button></div>
@@ -591,7 +592,7 @@ async function leerLista(files, destino = 'ing') {
     if (data?.error) m.err = data.error;
     else if (!data?.lectura?.legible) m.err = 'No se pudo leer una lista de productos en la foto. Tómela otra vez, de frente y con buena luz.';
     else {
-      m.items = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0 || (destino === 'inv' && +it.cantidad === 0)).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && it.cantidad != null && (+it.cantidad > 0 || destino === 'inv') }));
+      m.items = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0 || (destino === 'inv' && +it.cantidad === 0)).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && it.cantidad != null && (+it.cantidad > 0 || destino === 'inv') })).filter(it => !(destino === 'inv' && S.inv.suc === 'soho' && it.pid !== '' && esMP(S.P[it.pid])));
       m.obs = data.lectura.observaciones || '';
       if (!m.items.length) m.err = 'La lista no tiene productos con cantidad.';
     }
