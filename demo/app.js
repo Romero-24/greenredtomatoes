@@ -89,7 +89,7 @@ const ST = {
 const ST_OC = { pedida: '<span class="pill neutral">Pedido</span>', parcial: '<span class="pill warn">Llegó una parte</span>', recibida: '<span class="pill ok">Recibido</span>', cancelada: '<span class="pill neutral" style="opacity:.6">Cancelado</span>' };
 // Colores fijos por sucursal (paleta categórica validada; el color sigue a la sucursal, no a su posición en un ranking)
 const PAL = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'];
-const colorSuc = id => PAL[Math.max(0, S.suc.findIndex(s => s.id === id)) % PAL.length];
+const colorSuc = id => PAL[Math.max(0, (S.sucTodas || S.suc).findIndex(s => s.id === id)) % PAL.length];
 
 /* =================== estado =================== */
 const S = {
@@ -110,7 +110,7 @@ const S = {
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
 };
 const isOwner = () => S.perfil?.rol === 'duena';
-const sucNombre = id => S.suc.find(s => s.id === id)?.nombre || id;
+const sucNombre = id => (S.sucTodas || S.suc).find(s => s.id === id)?.nombre || id;
 const activos = () => S.prods.filter(p => p.activo);
 
 /* =================== arranque y sesión =================== */
@@ -135,7 +135,10 @@ async function entrar(userId) {
     const g = store.get('perfil', null); perfil = esRed(e) && g && (g.uid === userId || !g.uid) ? g : null;
     if (!perfil) { if (!esRed(e)) await sb.auth.signOut(); S.mode = 'login'; S.login.err = /0 rows|multiple \(or no\) rows|PGRST116/i.test(errMsg(e)) ? 'Este usuario no tiene perfil. Pida a la dueña que lo configure.' : 'No se pudo cargar el usuario: ' + errMsg(e); return render(); } }
   S.perfil = perfil;
-  if (perfil.rol === 'sucursal') { S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
+  if (perfil.rol === 'sucursal') {
+    // Sucursal desactivada: la tablet ya no puede usarse
+    try { const { data: su } = await sb.from('sucursales').select('activa').eq('id', perfil.sucursal_id).maybeSingle(); if (su && su.activa === false) { await sb.auth.signOut(); store.set('perfil', null); S.perfil = null; S.mode = 'login'; S.login.err = 'Esta sucursal ya no está activa. La tablet no se puede usar.'; return render(); } } catch { }
+    S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
   S.mode = 'office'; S.view = perfil.rol === 'duena' ? 'resumen' : (VIEW_INICIAL[perfil.enfoque] || 'ingreso');
   S.dist.tab = 'pedido';
   const pos = posLeer(userId); if (pos) posAplicar(pos);
@@ -165,7 +168,7 @@ async function cargarCatalogo() {
     q(sb.from('sucursales').select('*').order('orden')), q(sb.from('categorias').select('*').order('orden')),
     q(sb.from('productos').select('*').order('id')), q(sb.from('checklist_items').select('*').eq('activo', true).order('orden')),
   ]);
-  S.suc = suc; S.cats = cats; S.prods = prods; S.P = Object.fromEntries(prods.map(p => [p.id, p])); S.checklist = check;
+  S.sucTodas = suc; S.suc = suc.filter(x => x.activa !== false); S.cats = cats; S.prods = prods; S.P = Object.fromEntries(prods.map(p => [p.id, p])); S.checklist = check;
 }
 async function cargarOficina() {
   try {
@@ -444,7 +447,7 @@ function vResumen() {
     const verUlt = ult ? `<button class="linkbtn" data-act="verCierre" data-v="${ult.id}">${c ? 'Ver cierre' : 'Último: ' + fCuando(ult.cerrado_en)}${ult.foto_cinta ? ' · 📷' : ''}</button>` : '';
     return `<tr><td><b>${h(s.nombre)}</b></td><td>${c ? `<span class="pill ok">${h(c.firmado_por)} · ${fHora(c.cerrado_en)}</span><br>${verUlt}` : `<span class="pill neutral">Pendiente</span>${ult ? `<br>${verUlt}` : ''}`}</td><td>${env}</td><td>${vis}</td><td class="r ${neto < -5 ? 'neg' : neto > 0 ? 'pos' : ''}">${neto == null ? '<span class="muted">…</span>' : moneyS(neto)}</td></tr>`;
   }).join('');
-  return head(fechaLarga(), 'Resumen de operación', 'Estado de las 7 sucursales, la distribución de hoy, las visitas de supervisión y las diferencias de inventario. Se actualiza solo.') + `
+  return head(fechaLarga(), 'Resumen de operación', 'Estado de las ' + S.suc.length + ' sucursales, la distribución de hoy, las visitas de supervisión y las diferencias de inventario. Se actualiza solo.') + `
   <div class="kpis">
    <div class="kpi"><span class="muted">Distribución de hoy</span><b class="num">${entregados} / ${hoyS.length}</b><span class="muted">sucursales entregadas</span></div>
    <div class="kpi"><span class="muted">Envíos por salir</span><b class="num">${porSalir}</b><span class="muted">armados en bodega</span></div>
