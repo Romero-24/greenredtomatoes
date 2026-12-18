@@ -733,7 +733,25 @@ function facDifHTML() {
   const d = facDifs();
   return d.length ? `<div class="flash warn small"><b>No cuadra con lo contado:</b><br>${d.join('<br>')}</div>` : '<div class="flash ok small">La factura cuadra con lo contado.</div>';
 }
-function facRefrescar() { const d = $('facdif'); if (d) d.innerHTML = facDifHTML(); const b = $('ingbtn'); if (b) b.outerHTML = ingBoton(); }
+// Precios de la factura → costo por unidad. Solo la dueña ve y cambia costos.
+function preciosLeidos(L) {
+  const out = {}; for (const it of L?.items || []) { if (it.producto_id == null || it.ignorar || out[it.producto_id] != null) continue;
+    const c = +it.cantidad > 0 && it.monto != null ? +it.monto / +it.cantidad : it.precio_unitario != null ? +it.precio_unitario : null;
+    if (c != null && isFinite(c) && c > 0) out[it.producto_id] = Math.round(c * 10000) / 10000; }
+  return out;
+}
+function preciosHTML(L, vals, key) {
+  const leidos = preciosLeidos(L); const pids = Object.keys(leidos).map(Number).sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''));
+  if (!pids.length) return '';
+  return `<details open><summary><b>Precios</b> <span class="muted small">costo por unidad</span></summary><div class="tbl-wrap"><table class="small"><thead><tr><th>Producto</th><th class="r">Costo actual</th><th class="r">Factura</th></tr></thead><tbody>
+    ${pids.map(pid => { const v = vals[pid] ?? dec4(leidos[pid]); const act = S.costos[pid]; const dif = act == null || Math.abs(numFac(v) - act) > 0.00005;
+      return `<tr class="${dif ? 'oc-en' : ''}"><td>${h(S.P[pid]?.nombre || 'Producto ' + pid)}</td><td class="r muted">${act == null ? '—' : money(act)}</td><td class="r"><span class="money-in">$<input data-precio="${key}|${pid}" inputmode="decimal" value="${h(v)}" style="width:90px;text-align:right" aria-label="Costo de ${h(S.P[pid]?.nombre || '')}"></span></td></tr>`; }).join('')}
+  </tbody></table></div></details>`;
+}
+const preciosCambios = (L, vals) => { const leidos = preciosLeidos(L);
+  return Object.keys(leidos).map(pid => [+pid, Math.round(numFac(vals[pid] ?? leidos[pid]) * 10000) / 10000]).filter(([pid, v]) => v > 0 && (S.costos[pid] == null || Math.abs(v - S.costos[pid]) > 0.00005)); };
+async function aplicarPrecios(cambios) { for (const [pid, v] of cambios) { await rpc('cambiar_costo', { p_producto: pid, p_costo: v }); S.costos[pid] = v; } return cambios.length; }
+function facRefrescar() { const pr = $('facprecios'); if (pr && S.ing.fac?.lectura) pr.innerHTML = preciosHTML(S.ing.fac.lectura, S.ing.fac.precios ||= {}, 'ing'); const d = $('facdif'); if (d) d.innerHTML = facDifHTML(); const b = $('ingbtn'); if (b) b.outerHTML = ingBoton(); }
 function facBox() {
   const F = (S.ing.fac ||= facVacia());
   return `<div class="panel stack fac-box">
@@ -747,6 +765,7 @@ function facBox() {
    ${F.leyendo ? '<div class="flash warn small">Leyendo la factura…</div>' : ''}
    ${F.err ? `<div class="err">${h(F.err)}</div>` : ''}
    <div id="facdif">${facDifHTML()}</div>
+   ${isOwner() && F.lectura?.legible ? `<div id="facprecios">${preciosHTML(F.lectura, F.precios ||= {}, 'ing')}</div>` : ''}
    <div class="row" style="align-items:flex-end">
     <div class="field" style="min-width:150px"><label for="facnum">N° de factura</label><input id="facnum" data-key="ing.fac.numero" value="${h(F.numero)}" autocomplete="off"></div>
     <div class="field" style="min-width:150px"><label for="facfecha">Fecha</label><input id="facfecha" type="date" data-key="ing.fac.fecha" value="${h(F.fecha)}"></div>
@@ -870,6 +889,7 @@ function htmlFactura(m) {
      ${m.ing ? `<button class="btn" data-act="eiAbrir">Editar productos</button>` : ''}
      <button class="btn" data-act="facAccion" data-v="anular" aria-pressed="${m.accion === 'anular'}">Anular</button></div>` : ''}
    ${form}
+   ${own && f.lectura && preciosHTML(f.lectura, {}, 'x') ? `<div class="stack" style="gap:8px">${preciosHTML(f.lectura, m.precios ||= {}, 'fac')}<div class="row"><button class="btn" data-act="facPrecios" ${m.busy ? 'disabled' : ''}>Actualizar costos</button></div></div>` : ''}
    ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
   </div></div>`;
 }
@@ -2672,7 +2692,8 @@ document.addEventListener('click', async ev => {
         confirmar('Cerrar ingreso', `${items.length} productos, ${sum(items.map(i => i.unidades))} unidades de <b>${h(prov?.nombre)}</b>${comp ? ' (pedido ' + h(comp.codigo) + ')' : ''}. Queda registrado a nombre de ${h(S.perfil.nombre)}.${pideFactura() ? facResumen() : ''}${aviso}`, 'Cerrar ingreso', async () => {
           if (S.facturasOk) await rpc('cerrar_ingreso_factura', { p_proveedor: provId, p_items: items, p_compra: comp?.id ?? null, p_factura: pideFactura() ? facPayload() : null });
           else await rpc('cerrar_ingreso', comp ? { p_proveedor: provId, p_items: items, p_compra: comp.id } : { p_proveedor: provId, p_items: items });
-          S.ing.qty = {}; S.ing.compra = ''; S.ing.fac = facVacia(); toast('Ingreso cerrado. Bodega actualizada.'); await cargarOficina(); });
+          const Fc = S.ing.fac; let nc = 0; if (isOwner() && Fc?.lectura && pideFactura()) nc = await aplicarPrecios(preciosCambios(Fc.lectura, Fc.precios || {})).catch(() => 0);
+          S.ing.qty = {}; S.ing.compra = ''; S.ing.fac = facVacia(); toast('Ingreso cerrado. Bodega actualizada.' + (nc ? ` ${nc} ${nc === 1 ? 'costo actualizado' : 'costos actualizados'}.` : '')); await cargarOficina(); });
         return;
       }
       case 'occat': S.oc.cat = v; S.oc.buscar = ''; break;
@@ -2779,6 +2800,9 @@ document.addEventListener('click', async ev => {
       case 'dEdEnv': abrirEdEnv(v); return;
       case 'eiAbrir': eiAbrir(); return;
       case 'facEditar': facEditar(); return;
+      case 'facPrecios': { const m = S.modal; const c = preciosCambios(m.f.lectura, m.precios || {}); if (!c.length) { toast('Los costos ya están al día.'); return; }
+        m.busy = true; renderModal(); try { const n = await aplicarPrecios(c); toast(n + (n === 1 ? ' costo actualizado.' : ' costos actualizados.')); m.precios = {}; } catch (e) { m.err = errMsg(e); }
+        m.busy = false; if (S.modal === m) renderModal(); return; }
       case 'merEditar': merEditar(v); return;
       case 'gasEditar': gasEditar(); return;
       case 'edGuardar': await edGuardar(); return;
@@ -3053,6 +3077,8 @@ function despues(k) {
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
+  if (ev.target.dataset?.precio) { const [k, pid] = ev.target.dataset.precio.split('|'); const v = ev.target.value.replace(/[^\d.,]/g, '');
+    if (k === 'ing' && S.ing.fac) (S.ing.fac.precios ||= {})[pid] = v; else if (k === 'fac' && S.modal?.tipo === 'factura') (S.modal.precios ||= {})[pid] = v; return; }
   if (ev.target.dataset?.ed != null && S.modal?.tipo === 'editar') { const c = S.modal.campos[+ev.target.dataset.ed]; c.v = ev.target.value; const b = document.querySelector('[data-act=edGuardar]'); if (c.t === 'select' || !b) renderModal(); else { const val = Object.fromEntries(S.modal.campos.map(x => [x.k, x.v])); const n = S.modal.campos.filter(x => (!x.si || x.si(val)) && String(x.v).trim() !== String(x.orig)).length; b.disabled = !n; b.textContent = n ? 'Guardar' : 'Sin cambios'; } return; }
   if (ev.target.dataset?.eibus != null && S.modal?.tipo === 'edIng') { const pos = ev.target.selectionStart; S.modal.buscar = ev.target.value; renderModal(); const el = $('eibus'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
   if (ev.target.dataset?.eebus != null && S.modal?.tipo === 'edEnv') { const k = ev.target.dataset.eebus; const E = S.modal.envs[+k]; if (!E) return; const pos = ev.target.selectionStart;
