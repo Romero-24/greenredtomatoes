@@ -9,7 +9,8 @@ const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: tr
 /* =================== utilidades =================== */
 const $ = id => document.getElementById(id);
 const h = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const money = v => (v < 0 ? '−' : '') + '$' + Math.abs(v || 0).toFixed(2);
+const dec4 = v => (+v || 0).toFixed(4).replace(/(\.\d\d\d*?)0+$/, '$1'); // hasta 4 decimales, mínimo 2
+const money = v => (v < 0 ? '−' : '') + '$' + dec4(Math.abs(v || 0));
 const moneyS = v => v > 0 ? '+' + money(v) : money(v);
 const sum = a => a.reduce((x, y) => x + (+y || 0), 0);
 const pad2 = n => String(n).padStart(2, '0');
@@ -1825,7 +1826,7 @@ function vProductos() {
   const list = S.prods.filter(p => (f === 'todos' || (f === 'sincosto' ? S.costos[p.id] == null : p.categoria_id === f)) && (!S.pbuscar || norm(p.nombre).includes(norm(S.pbuscar))));
   const catN = id => S.cats.find(c => c.id === id)?.nombre || id;
   const rows = list.map(p => { const lg = S.costLog[p.id]; return `<tr class="${p.activo ? '' : 'off'}"><td>${prodCell(p, h(catN(p.categoria_id)))}</td>
-   ${own ? `<td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : (+S.costos[p.id]).toFixed(2)}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>` : ''}
+   ${own ? `<td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : dec4(S.costos[p.id])}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>` : ''}
    <td class="r"><input class="pack-in" data-prod="${p.id}" data-field="pack" inputmode="numeric" value="${p.por_paquete}" aria-label="Unidades por paquete"> <span class="muted small">u</span></td>
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
    <td class="r"><button class="toggle" data-act="pact" data-v="${p.id}" aria-pressed="${p.activo}"><i></i>${p.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`; }).join('');
@@ -3095,7 +3096,7 @@ document.addEventListener('change', async ev => {
   const pr = ev.target.dataset.prod;
   if (pr) { const p = S.P[pr];
     try {
-      if (ev.target.dataset.field === 'cost') { const val = parseFloat(ev.target.value); const nv = isNaN(val) ? null : Math.round(val * 100) / 100;
+      if (ev.target.dataset.field === 'cost') { const val = parseFloat(ev.target.value); const nv = isNaN(val) ? null : Math.round(val * 10000) / 10000;
         if (nv !== S.costos[p.id]) { const antes = S.costos[p.id]; await rpc('cambiar_costo', { p_producto: p.id, p_costo: nv }); S.costos[p.id] = nv; S.costLog[p.id] = { cambiado_por: S.perfil.nombre, cambiado_en: new Date().toISOString(), costo_anterior: antes ?? null }; toast('Costo de ' + h(p.nombre) + ' actualizado'); } }
       else { const n = parseInt(ev.target.value); if (n > 0 && n !== p.por_paquete) { await q(sb.from('productos').update({ por_paquete: n }).eq('id', p.id)); p.por_paquete = n; toast('Tamaño de paquete actualizado'); } }
     } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); }
