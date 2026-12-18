@@ -644,10 +644,32 @@ function htmlLista(m) {
     : m.err ? `<div class="err">${h(m.err)}</div>`
     : `
      <div class="tbl-wrap lista-tbl"><table><thead><tr><th></th><th>En la lista dice</th><th>Producto</th><th class="r">Cantidad</th></tr></thead><tbody>
-     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><input class="li-prod" list="li-prods" data-li="pid|${i}" value="${h(S.P[it.pid]?.nombre || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Producto para ${h(it.texto)}"></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
+     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''}${it.creando ? ' disabled' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><input class="li-prod" list="li-prods" data-li="pid|${i}" value="${h(S.P[it.pid]?.nombre || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Producto para ${h(it.texto)}"></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
      </tbody></table></div><datalist id="li-prods">${activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${m.destino === 'inv' ? 'Inventario con foto' : 'Lista en papel'}"><h2>${m.destino === 'inv' ? 'Inventario de ' + h(sucNombre(m.suc)) + ' con foto' : 'Lista en papel'}</h2>${fotos}${cuerpo}
    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>${m.destino === 'inv' ? `Poner ${n} en Contado` : `Poner ${n} en el carrito`}</button>` : ''}</div></div></div>`;
+}
+// Producto que no está en el catálogo: se crea con el nombre leído (categoría según el proveedor o lo demás de la foto)
+async function crearLeido(texto, prov, vecinos = [], mp = false) {
+  let nombre = String(texto || '').replace(/\s+/g, ' ').trim(); if (nombre.length < 2) throw new Error('El nombre leído es muy corto. Elija el producto.');
+  if (nombre === nombre.toUpperCase()) nombre = nombre.charAt(0) + nombre.slice(1).toLowerCase();
+  const ya = S.prods.find(p => norm(p.nombre) === norm(nombre)); if (ya) return ya.id;
+  const cuenta = {}; const sumar = c => { if (c && (!mp || S.cats.find(x => x.id === c)?.materia_prima)) cuenta[c] = (cuenta[c] || 0) + 1; };
+  if (prov) S.pp.filter(x => x.proveedor_id === prov).forEach(x => sumar(S.P[x.producto_id]?.categoria_id));
+  vecinos.forEach(pid => sumar(S.P[pid]?.categoria_id));
+  const cat = Object.entries(cuenta).sort((a, b) => b[1] - a[1])[0]?.[0] || (S.cats.find(c => !!c.materia_prima === mp) || S.cats[0]).id;
+  const id = await rpc('crear_producto', { p_nombre: nombre, p_categoria: cat, p_por_paquete: S.cats.find(c => c.id === cat)?.paquete_default || 1, p_costo: null });
+  const p = { id, nombre, categoria_id: cat, por_paquete: S.cats.find(c => c.id === cat)?.paquete_default || 1, activo: true };
+  S.prods.push(p); S.P[id] = p; return id;
+}
+async function liCrear(i) {
+  const m = S.modal; const it = m.items[i]; if (!it || it.creando) return;
+  it.creando = true; renderModal();
+  try { const vec = m.items.filter(x => x.pid).map(x => +x.pid);
+    it.pid = await crearLeido(it.texto, m.destino === 'inv' ? null : ingProv(), vec, m.destino === 'inv' && vec.some(pid => esMP(S.P[pid])));
+    it.usar = true; toast('Producto nuevo en el catálogo: ' + S.P[it.pid].nombre); }
+  catch (e) { it.usar = false; toast(errMsg(e)); }
+  it.creando = false; if (S.modal === m) renderModal();
 }
 function listaPoner() {
   const m = S.modal; let n = 0;
@@ -699,7 +721,7 @@ function facDifs() {
     if (sin.length) {
       const mios = new Set(S.pp.filter(x => x.proveedor_id === prov).map(x => x.producto_id));
       const ord = activos().slice().sort((a, b) => (mios.has(b.id) - mios.has(a.id)) || a.nombre.localeCompare(b.nombre));
-      const opts = '<option value="">¿Qué producto es?</option>' + ord.map(p => `<option value="${p.id}">${h(p.nombre)}${mios.size && mios.has(p.id) ? ' ★' : ''}</option>`).join('') + '<option value="no">No es de este ingreso</option>';
+      const opts = '<option value="">¿Qué producto es?</option>' + ord.map(p => `<option value="${p.id}">${h(p.nombre)}${mios.size && mios.has(p.id) ? ' ★' : ''}</option>`).join('') + '<option value="nuevo">+ Crear producto nuevo</option><option value="no">No es de este ingreso</option>';
       out.push('<b>Sin identificar</b> (elija cuál es):' + sin.map(([it, i]) => `<div class="fac-sin"><span>“${h(it.texto)}”${it.cantidad != null ? ' · ' + it.cantidad : ''}</span><select data-facit="${i}" aria-label="Producto para ${h(it.texto)}">${opts}</select></div>`).join(''));
     }
   }
@@ -3073,9 +3095,11 @@ document.addEventListener('change', async ev => {
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
+    if (c === 'usar' && ev.target.checked && !it.pid) { await liCrear(+i); return; }
     if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { const t = norm(ev.target.value.trim()); const p = activos().find(x => norm(x.nombre) === t); it.pid = p ? p.id : ''; if (it.pid && it.cant !== '') it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
     renderModal(); return; }
   if (ev.target.dataset?.facit != null && S.ing.fac?.lectura) { const it = S.ing.fac.lectura.items?.[+ev.target.dataset.facit]; if (!it) return;
+    if (ev.target.value === 'nuevo') { try { it.producto_id = await crearLeido(it.texto, ingProv(), (S.ing.fac.lectura.items || []).map(x => x.producto_id).filter(x => x != null)); it.elegido = true; toast('Producto nuevo en el catálogo: ' + S.P[it.producto_id].nombre); } catch (e) { toast(errMsg(e)); } facRefrescar(); return; }
     if (ev.target.value === 'no') it.ignorar = true; else if (ev.target.value) { it.producto_id = +ev.target.value; it.elegido = true; } facRefrescar(); return; }
   if (ev.target.id === 'faccam' || ev.target.id === 'facarch') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await facSubir(files); return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
