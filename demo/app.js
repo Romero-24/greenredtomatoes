@@ -392,7 +392,7 @@ function vMermas() {
     <div class="mer-card-p"><span class="mer-cant">${m.cantidad}</span><div><b>${h(nom(m.producto_id))}</b><span class="pill neutral">${MOT_MERMA[m.motivo] || h(m.motivo)}</span></div>${own ? `<span class="mer-val">${money(val(m))}</span>` : ''}</div>
     <blockquote class="mer-nota">${h(m.nota)}</blockquote>
     <div class="mer-card-f"><span class="muted small">Reportó <b>${h(m.reportado_por)}</b></span>
-     ${rev ? `<div class="row" style="gap:8px;margin-left:auto"><button class="btn" data-act="merRechazar" data-v="${m.id}">Rechazar</button><button class="btn primary" data-act="merAprobar" data-v="${m.id}">Aprobar</button></div>` : '<span class="muted small" style="margin-left:auto">La aprueba la dueña o inventario</span>'}</div></article>`;
+     ${rev ? `<div class="row" style="gap:8px;margin-left:auto"><button class="btn" data-act="merEditar" data-v="${m.id}">Editar</button><button class="btn" data-act="merRechazar" data-v="${m.id}">Rechazar</button><button class="btn primary" data-act="merAprobar" data-v="${m.id}">Aprobar</button></div>` : '<span class="muted small" style="margin-left:auto">La aprueba la dueña o inventario</span>'}</div></article>`;
   if (M.tab === 'pend') return intro + `<section class="panel stack">${tabs}${M.err ? `<div class="err">${h(M.err)}</div>` : ''}
     ${M.pend.length ? `<div class="mer-cards">${M.pend.map(tarjeta).join('')}</div>` : '<div class="note">No hay mermas por revisar.</div>'}</section>`;
   // historial y reporte
@@ -413,7 +413,7 @@ function vMermas() {
    <h3 style="margin:6px 0 0">Todos los reportes</h3>
    <div class="tbl-wrap"><table><thead><tr><th>Cuándo</th><th>Sucursal</th><th>Producto</th><th class="r">Cant.</th><th>Motivo y nota</th><th>Reportó</th><th>Estado</th></tr></thead><tbody>
     ${lista.map(m => `<tr><td class="small" style="white-space:nowrap">${fCuando(m.reportado_en)}</td><td>${h(sucNombre(m.sucursal_id))}</td><td>${h(nom(m.producto_id))}</td><td class="r">${m.cantidad}</td><td class="small"><b>${MOT_MERMA[m.motivo] || h(m.motivo)}</b> · ${h(m.nota)}</td><td>${h(m.reportado_por)}</td>
-      <td>${PILL_MER[m.estado] || ''}${m.revisado_por ? `<br><span class="muted small">${h(m.revisado_por)}${m.nota_revision ? ': ' + h(m.nota_revision) : ''}</span>` : ''}${m.estado === 'pendiente' && rev ? `<br><button class="linkbtn" data-act="merTab" data-v="pend">Revisar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No hay mermas en este período.</td></tr>'}
+      <td>${PILL_MER[m.estado] || ''}${m.revisado_por ? `<br><span class="muted small">${h(m.revisado_por)}${m.nota_revision ? ': ' + h(m.nota_revision) : ''}</span>` : ''}${m.estado === 'pendiente' && rev ? `<br><button class="linkbtn" data-act="merTab" data-v="pend">Revisar</button>` : ''}${rev ? `<br><button class="linkbtn" data-act="merEditar" data-v="${m.id}">Editar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No hay mermas en este período.</td></tr>'}
    </tbody></table></div></section>`;
 }
 
@@ -500,8 +500,8 @@ function vCompras() {
   const itemOc = ([pid, n]) => `<div class="oc-item"><span class="nm">${h(S.P[pid]?.nombre)}${S.costos[pid] != null ? `<br><span class="muted small">${money(S.costos[pid])} c/u</span>` : ''}${editando || (S.ppOk && O.provDe[pid]) ? '' : `<select class="oc-prov${O.provDe[pid] ? '' : ' falta'}" data-key="oc.provDe.${pid}" aria-label="Proveedor de ${h(S.P[pid]?.nombre)}"><option value="">Elegir proveedor…</option>${provsOrd.map(p => `<option value="${p.id}"${+O.provDe[pid] === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select>`}</span>${stepper('oc.qty.' + pid, n)}<button class="x" data-act="ocQuitar" data-v="${pid}" aria-label="Quitar ${h(S.P[pid]?.nombre)}">×</button></div>`;
   const nuevo = own ? `<section class="panel stack" id="ocform"><div class="panel-h" style="margin:0"><h2>${editando ? 'Editar pedido ' + h(editando.codigo) : 'Nuevo pedido'}</h2>${editando ? '<button class="btn" data-act="ocEditNo">Cancelar edición</button>' : ''}</div>
    <div class="row" style="align-items:flex-end;gap:12px">
-    ${editando ? `<div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov">${provsOrd.map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>` : ''}
-    <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}" min="${hoy()}"></div>
+    ${editando ? `<div class="field" style="min-width:220px"><label for="ocprov">Proveedor</label><div class="row" style="flex-wrap:nowrap;gap:6px"><select id="ocprov" data-key="oc.prov"${editando.estado !== 'pedida' ? ' disabled title="Ya llegó mercadería de este proveedor"' : ''}>${provsOrd.map(p => `<option value="${p.id}"${+O.prov === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('')}</select><button class="btn" data-act="provIr" title="Agregar proveedor">+ Nuevo</button></div></div>` : ''}
+    <div class="field"><label for="ocfecha">Llega el</label><input id="ocfecha" type="date" data-key="oc.esperada" value="${h(O.esperada)}"${editando ? '' : ` min="${hoy()}"`}></div>
     <div class="field" style="flex:1;min-width:200px"><label for="ocnota">Nota (opcional)</label><input id="ocnota" data-key="oc.nota" value="${h(O.nota)}" placeholder="Ej. Pedir factura a nombre de…"></div></div>
    <div class="oc-grid">
     ${S.ppOk ? ocIzq(O, editando, provsOrd) : `    <div class="stack" style="min-width:0"><span class="eyebrow">${editando ? '' : '1 · '}Agregue los productos</span>
@@ -524,7 +524,7 @@ function vCompras() {
     const abierta = S.ocAbierta === c.id;
     const det = abierta ? `<tr><td colspan="8"><div class="edit-box"><table><thead><tr><th>Producto</th><th class="r">Pedido</th><th class="r">Llegó</th><th class="r">Falta</th></tr></thead><tbody>${c.compra_items.map(i => { const r = rec[i.producto_id] || 0; const f = i.cantidad - r; return `<tr><td>${h(S.P[i.producto_id]?.nombre)}</td><td class="r">${i.cantidad}</td><td class="r">${r || '<span class="muted">0</span>'}</td><td class="r ${f > 0 ? 'neg' : ''}">${f > 0 ? f : '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table>${c.nota ? `<p class="muted small" style="margin:0">Nota: ${h(c.nota)}</p>` : ''}</div></td></tr>` : '';
     return `<tr><td class="mono">${h(c.codigo)}</td><td><b>${h(c.proveedores?.nombre)}</b></td><td>${fFecha(c.fecha)}<br><span class="muted small">${h(c.creada_por)}</span></td><td>${c.fecha_esperada ? fFecha(c.fecha_esperada) : '<span class="muted">—</span>'}${c.fecha_esperada && c.fecha_esperada < hoy() && (c.estado === 'pedida' || c.estado === 'parcial') ? ' <span class="pill bad">atrasado</span>' : ''}</td><td class="r">${c.compra_items.length} · ${recU}/${pedU} u</td><td>${ST_OC[c.estado] || h(c.estado)}</td>
-     <td class="r" style="white-space:nowrap"><button class="btn" data-act="ocVer" data-v="${c.id}">${abierta ? 'Ocultar' : 'Ver'}</button>${c.estado === 'pedida' || c.estado === 'parcial' ? ` <button class="btn primary" data-act="ocRecibir" data-v="${c.id}">Recibir</button>${own && c.estado === 'pedida' ? ` <button class="btn" data-act="ocEditar" data-v="${c.id}">Editar</button> <button class="btn danger" data-act="ocCancelar" data-v="${c.id}">Cancelar</button>` : ''}` : ''}</td></tr>${det}`; }).join('');
+     <td class="r" style="white-space:nowrap"><button class="btn" data-act="ocVer" data-v="${c.id}">${abierta ? 'Ocultar' : 'Ver'}</button>${c.estado === 'pedida' || c.estado === 'parcial' ? ` <button class="btn primary" data-act="ocRecibir" data-v="${c.id}">Recibir</button>` : ''}${own ? ` <button class="btn" data-act="ocEditar" data-v="${c.id}">Editar</button>` : ''}${own && (c.estado === 'pedida' || c.estado === 'parcial') ? ` <button class="btn danger" data-act="ocCancelar" data-v="${c.id}">Cancelar</button>` : ''}${own && c.estado === 'cancelada' ? ` <button class="btn" data-act="ocReactivar" data-v="${c.id}">Reactivar</button>` : ''}</td></tr>${det}`; }).join('');
   return head('Compras', 'Pedidos a proveedor', own ? 'Lo que la dueña le pide a cada proveedor. Cuando llega, bodega lo cuenta en "Ingreso a bodega" contra este pedido y se ve qué faltó.' : 'Los pedidos que hizo la dueña. Cuando llegue la mercadería, toque Recibir y cuéntela.') + nuevo + `
   <section class="panel"><div class="panel-h"><h2>Pedidos</h2><span class="muted small">${comprasAbiertas().length} pendientes de llegar</span></div><div class="tbl-wrap"><table><thead><tr><th>Pedido</th><th>Proveedor</th><th>Hecho</th><th>Llega</th><th class="r">Productos · llegó</th><th>Estado</th><th></th></tr></thead><tbody>${filas || '<tr><td colspan="7" class="muted">Todavía no hay pedidos.</td></tr>'}</tbody></table></div></section>`;
 }
@@ -843,11 +843,66 @@ function htmlFactura(m) {
      ${own && f.validacion !== 'aprobada' ? `<button class="btn primary" data-act="facAprobar" ${m.busy ? 'disabled' : ''}>Aprobar</button>` : ''}
      ${own && f.validacion !== 'rechazada' ? `<button class="btn" data-act="facAccion" data-v="rechazar" aria-pressed="${m.accion === 'rechazar'}">Rechazar</button>` : ''}
      ${puedePagar ? `<button class="btn" data-act="facAccion" data-v="pagar" aria-pressed="${m.accion === 'pagar'}">Marcar pagada</button>` : ''}
+     <button class="btn" data-act="facEditar">Editar datos</button>
      ${m.ing ? `<button class="btn" data-act="eiAbrir">Editar productos</button>` : ''}
      <button class="btn" data-act="facAccion" data-v="anular" aria-pressed="${m.accion === 'anular'}">Anular</button></div>` : ''}
    ${form}
    ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
   </div></div>`;
+}
+// Editar un registro ya guardado (factura, merma, gasto): ventana con sus campos (SQL 34)
+function abrirEditar(titulo, campos, guardar, volver, atras) {
+  S.modal = { tipo: 'editar', titulo, campos: campos.map(c => ({ ...c, orig: c.v ?? '', v: c.v ?? '' })), guardar, volver, atras, err: '', busy: false }; renderModal();
+}
+function htmlEditar(m) {
+  const val = Object.fromEntries(m.campos.map(c => [c.k, c.v]));
+  const campo = (c, i) => { if (c.si && !c.si(val)) return ''; const id = 'ed' + i;
+    const inp = c.t === 'select' ? `<select id="${id}" data-ed="${i}">${c.op.map(([k, t]) => `<option value="${k}"${String(c.v) === String(k) ? ' selected' : ''}>${h(t)}</option>`).join('')}</select>`
+      : c.t === 'prod' ? `<input id="${id}" data-ed="${i}" list="ed-prods" value="${h(c.v)}" autocomplete="off" placeholder="Buscar producto…">`
+      : `<input id="${id}" data-ed="${i}" type="${c.t === 'date' ? 'date' : 'text'}"${c.t === 'num' ? ' inputmode="decimal"' : ''} value="${h(c.v)}" autocomplete="off">`;
+    return `<div class="field"><label for="${id}">${h(c.l)}</label>${inp}</div>`; };
+  const cambios = m.campos.filter(c => (!c.si || c.si(val)) && String(c.v).trim() !== String(c.orig)).length;
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><h2>${h(m.titulo)}</h2>
+   <div class="stack">${m.campos.map(campo).join('')}</div>
+   ${m.campos.some(c => c.t === 'prod') ? `<datalist id="ed-prods">${activos().map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>` : ''}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="edVolver">${m.atras ? 'Volver' : 'Cancelar'}</button><button class="btn primary" data-act="edGuardar" ${cambios && !m.busy ? '' : 'disabled'}>${m.busy ? 'Guardando…' : cambios ? 'Guardar' : 'Sin cambios'}</button></div></div></div>`;
+}
+async function edGuardar() {
+  const m = S.modal; if (m.busy) return;
+  const val = Object.fromEntries(m.campos.map(c => [c.k, c.v])); const datos = {};
+  for (const c of m.campos) { if (c.si && !c.si(val)) continue; let v = String(c.v).trim(); if (v === String(c.orig)) continue;
+    if (c.t === 'num') v = v.replace(/[$,\s]/g, '');
+    if (c.t === 'prod') { const p = activos().find(x => norm(x.nombre) === norm(v)); if (!p) { m.err = 'Elija el producto de la lista.'; renderModal(); return; } v = p.id; }
+    datos[c.k] = v; }
+  m.busy = true; m.err = ''; renderModal();
+  try { await m.guardar(datos); toast('Guardado.'); if (m.volver) await m.volver(); else { S.modal = null; renderModal(); render(); } }
+  catch (e) { m.busy = false; const t = errMsg(e); m.err = /editar_(factura|merma|gasto)|function|404/i.test(t) && !/permiso|anulada|registró|vence|Escriba|Elija|cantidad/i.test(t) ? 'Falta correr el SQL 34 en Supabase.' : t; if (S.modal === m) renderModal(); }
+}
+function facEditar() {
+  const f = S.modal.f;
+  abrirEditar('Editar factura ' + (f.numero || 'sin número'), [
+    { k: 'numero', l: 'Número', v: f.numero || '' }, { k: 'fecha', l: 'Fecha de la factura', t: 'date', v: f.fecha_factura || '' },
+    { k: 'total', l: 'Total ($)', t: 'num', v: String(+f.total) },
+    { k: 'forma_pago', l: 'Forma de pago', t: 'select', v: f.forma_pago, op: Object.entries(FORMA) },
+    { k: 'vence', l: 'Vence', t: 'date', v: f.vence || '', si: x => x.forma_pago === 'credito' },
+    { k: 'referencia', l: 'Referencia', v: f.referencia || '', si: x => x.forma_pago === 'transferencia' }],
+    d => rpc('editar_factura', { p_id: f.id, p_f: d }), async () => { await cargarOficina(); render(); await facAbrir(f.id); }, () => facAbrir(f.id));
+}
+function merEditar(id) {
+  const m = [...(S.mer.hist || []), ...(S.mer.pend || [])].find(x => x.id === +id); if (!m) return;
+  abrirEditar('Editar merma', [
+    { k: 'producto_id', l: 'Producto', t: 'prod', v: S.P[m.producto_id]?.nombre || '' }, { k: 'cantidad', l: 'Cantidad', t: 'num', v: String(m.cantidad) },
+    { k: 'motivo', l: 'Motivo', t: 'select', v: m.motivo, op: Object.entries(MOT_MERMA) }, { k: 'nota', l: 'Nota', v: m.nota || '' },
+    { k: 'estado', l: 'Estado', t: 'select', v: m.estado, op: [['pendiente', 'Por revisar'], ['aprobada', 'Aprobada'], ['rechazada', 'Rechazada']] }],
+    d => rpc('editar_merma', { p_id: m.id, p_m: d }), async () => { S.modal = null; renderModal(); await cargarMermas(); });
+}
+function gasEditar() {
+  const g = S.modal.g;
+  abrirEditar('Editar gasto', [
+    { k: 'monto', l: 'Monto ($)', t: 'num', v: String(+g.monto) }, { k: 'concepto', l: 'Concepto', v: g.concepto || '' }, { k: 'fecha', l: 'Fecha', t: 'date', v: g.fecha || '' },
+    { k: 'estado', l: 'Estado', t: 'select', v: g.estado, op: [['pendiente', 'Por revisar'], ['aprobado', 'Aprobado'], ['rechazado', 'Rechazado']] }],
+    d => rpc('editar_gasto', { p_id: g.id, p_g: d }), async () => { S.gastos = await q(sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).limit(300)); S.modal = null; renderModal(); render(); });
 }
 // Editar el ingreso de una factura: agregar lo que faltó, corregir o quitar (SQL 33)
 function eiAbrir() {
@@ -1150,7 +1205,7 @@ function htmlGasto(m) {
    ${GAS_PILL[g.estado]}${g.nota_revision ? ` <span class="muted small">${h(g.nota_revision)}</span>` : ''}
    ${g.estado === 'pendiente' ? `<div class="field"><label for="gasnota">Motivo (si lo rechaza)</label><input id="gasnota" value="${h(m.nota)}" autocomplete="off"></div>` : ''}
    ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
-   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cerrar</button>${g.estado === 'pendiente' ? `<button class="btn danger" data-act="gasRev" data-v="0" ${m.busy ? 'disabled' : ''}>Rechazar</button><button class="btn primary" data-act="gasRev" data-v="1" ${m.busy ? 'disabled' : ''}>Aprobar</button>` : ''}</div>
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cerrar</button><button class="btn" data-act="gasEditar">Editar</button>${g.estado === 'pendiente' ? `<button class="btn danger" data-act="gasRev" data-v="0" ${m.busy ? 'disabled' : ''}>Rechazar</button><button class="btn primary" data-act="gasRev" data-v="1" ${m.busy ? 'disabled' : ''}>Aprobar</button>` : ''}</div>
   </div></div>`;
 }
 async function gasRevisar(aprobar) {
@@ -2478,6 +2533,7 @@ function renderModal() {
   if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
   if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
   if (m.tipo === 'edIng') { el.innerHTML = htmlEdIng(m); return; }
+  if (m.tipo === 'editar') { el.innerHTML = htmlEditar(m); return; }
   if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
   if (m.tipo === 'cobro') { el.innerHTML = htmlCobro(m); return; }
   if (m.tipo === 'info') { el.innerHTML = `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${h(m.titulo)}"><div class="row" style="justify-content:space-between"><h2>${h(m.titulo)}</h2><button class="btn" data-act="mCancel">Cerrar</button></div>${m.html}</div></div>`; return; }
@@ -2623,6 +2679,9 @@ document.addEventListener('click', async ev => {
       case 'ocEditNo': S.oc = { ...S.oc, editando: null, qty: {}, provDe: {}, nota: '', esperada: '', buscar: '' }; break;
       case 'ocVer': S.ocAbierta = S.ocAbierta === +v ? null : +v; break;
       case 'ocRecibir': S.ing.compra = String(v); S.ing.qty = {}; S.ing.buscar = ''; S.view = 'ingreso'; window.scrollTo(0, 0); break;
+      case 'ocReactivar': { const c = S.compras.find(x => x.id === +v);
+        confirmar('Reactivar ' + c.codigo, `El pedido a <b>${h(c.proveedores?.nombre)}</b> vuelve a estar pendiente de recibir.`, 'Reactivar', async () => {
+          await q(sb.from('compras').update({ estado: 'pedida' }).eq('id', c.id)); await rpc('_actualizar_compra', { p_compra: c.id }).catch(() => {}); toast(h(c.codigo) + ' reactivado.'); await cargarOficina(); }); return; }
       case 'ocCancelar': { const c = S.compras.find(x => x.id === +v);
         confirmar('Cancelar ' + c.codigo, `El pedido a <b>${h(c.proveedores?.nombre)}</b> queda cancelado y ya no aparece en Ingreso a bodega.`, 'Cancelar pedido', async () => {
           await q(sb.from('compras').update({ estado: 'cancelada' }).eq('id', c.id)); toast(h(c.codigo) + ' cancelado.'); await cargarOficina(); }, true); return; }
@@ -2632,7 +2691,8 @@ document.addEventListener('click', async ev => {
         if (O.editando) { const c = S.compras.find(x => x.id === O.editando);
           confirmar('Guardar cambios', `${items.length} productos, ${sum(items.map(i => i.cantidad))} unidades a <b>${h(nomP(O.prov))}</b>${lleg}.`, 'Guardar cambios', async () => {
             await q(sb.from('compras').update({ proveedor_id: +O.prov, fecha_esperada: O.esperada || null, nota: (O.nota || '').trim() || null }).eq('id', c.id));
-            await q(sb.from('compra_items').delete().eq('compra_id', c.id)); await q(sb.from('compra_items').insert(items.map(i => ({ compra_id: c.id, ...i }))));
+            await q(sb.from('compra_items').delete().eq('compra_id', c.id)); if (items.length) await q(sb.from('compra_items').insert(items.map(i => ({ compra_id: c.id, ...i }))));
+            if (c.estado !== 'cancelada') await rpc('_actualizar_compra', { p_compra: c.id }).catch(() => {});
             S.oc = { ...S.oc, editando: null, qty: {}, provDe: {}, nota: '', esperada: '', buscar: '' }; toast(h(c.codigo) + ' guardado.'); await cargarOficina(); });
           return; }
         if (items.some(i => !O.provDe?.[i.producto_id])) { toast('Elija el proveedor de cada producto.'); return; }
@@ -2695,6 +2755,11 @@ document.addEventListener('click', async ev => {
         refrescarTotalesPedido(v, pid); if (a === 'dMas') { cargaCamion(v); const c = b.closest('.paso-n'); if (c && camMover()) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 }); } guardarLuego(F, v, pid); return; }
       case 'dEdEnv': abrirEdEnv(v); return;
       case 'eiAbrir': eiAbrir(); return;
+      case 'facEditar': facEditar(); return;
+      case 'merEditar': merEditar(v); return;
+      case 'gasEditar': gasEditar(); return;
+      case 'edGuardar': await edGuardar(); return;
+      case 'edVolver': { const m = S.modal; if (m.atras) await m.atras(); else { S.modal = null; renderModal(); } return; }
       case 'eiVolver': await facAbrir(S.modal.f.id); return;
       case 'eiGuardar': await eiGuardar(); return;
       case 'eiFactura': { const m = S.modal; for (const p in m.fac) m.q[p] = Math.round(m.fac[p]); renderModal(); return; }
@@ -2965,6 +3030,7 @@ function despues(k) {
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
+  if (ev.target.dataset?.ed != null && S.modal?.tipo === 'editar') { const c = S.modal.campos[+ev.target.dataset.ed]; c.v = ev.target.value; const b = document.querySelector('[data-act=edGuardar]'); if (c.t === 'select' || !b) renderModal(); else { const val = Object.fromEntries(S.modal.campos.map(x => [x.k, x.v])); const n = S.modal.campos.filter(x => (!x.si || x.si(val)) && String(x.v).trim() !== String(x.orig)).length; b.disabled = !n; b.textContent = n ? 'Guardar' : 'Sin cambios'; } return; }
   if (ev.target.dataset?.eibus != null && S.modal?.tipo === 'edIng') { const pos = ev.target.selectionStart; S.modal.buscar = ev.target.value; renderModal(); const el = $('eibus'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
   if (ev.target.dataset?.eebus != null && S.modal?.tipo === 'edEnv') { const k = ev.target.dataset.eebus; const E = S.modal.envs[+k]; if (!E) return; const pos = ev.target.selectionStart;
     E.buscar = ev.target.value; renderModal(); const el = $('eebus-' + k); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
