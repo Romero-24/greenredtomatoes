@@ -498,3 +498,11 @@ tr.oc-en td{background:var(--olive-soft)}
 
 .cam-cero{color:var(--olive);font-weight:700}
 .cam-it[aria-pressed="true"] .cam-cero{color:#fff}
+.dtiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.dtile{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:12px 14px;border:1px solid var(--line-strong);border-radius:var(--r,10px);background:#fff;color:var(--ink);cursor:pointer;min-height:74px}
+.dtile b{font-size:15px}.dtile small{color:var(--muted);font-variant-numeric:tabular-nums}
+.dtile .cam-mini{width:100%}
+.dtile:hover{border-color:var(--olive)}
+.dtile.on{background:var(--olive);border-color:var(--olive);color:#fff}.dtile.on small{color:#fff}
+.dtile.lleno:not(.on) b{color:var(--olive)}
+.dtile.on .cam-mini{background:rgba(255,255,255,.3)}.dtile.on .cam-mini i{background:#fff}
