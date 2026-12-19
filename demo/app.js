@@ -1343,12 +1343,15 @@ function pasos(actual, F) {
 const avisoExcesos = F => { const ex = excesosBodega(F); return ex.length ? `<div class="err"><b>No alcanza en bodega</b> para el ${fFecha(F)}: ${ex.map(x => `${h(S.P[x.pid]?.nombre)} (faltan ${x.falta})`).join(', ')}. Baje las cantidades o registre el ingreso a bodega antes de mandar a armar.</div>` : ''; };
 const porMandar = F => S.suc.filter(x => pedidoUnidades(F, x.id) > 0 && !listoDe(F, x.id) && !envioDe(x.id, F));
 const botonListo = F => { const n = excesosBodega(F).length ? 0 : porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
+const provsConBodega = F => S.provs.filter(v => provProds(v.id).some(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) || +S.dist.prov === v.id).sort((a, b) => a.nombre.localeCompare(b.nombre));
 function vPedido() {
   const F = S.dist.fecha; const cat = S.dist.cat; const pasado = (F < hoy() && !DIST_EDITABLE) || !puedeDistribuir();
   if (!S.pedCargados[F]) asegurarPedidos(F);
   if (!S.suc.some(x => x.id === S.dist.suc)) S.dist.suc = S.suc[0]?.id;
   const todas = S.dist.vista === 'todas', cam = S.dist.vista === 'camiones';
-  const prods = S.dist.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : activos().filter(p => cat === 'todas' || p.categoria_id === cat);
+  const dprov = S.ppOk && S.dist.prov ? +S.dist.prov : null;
+  const base = dprov ? provProds(dprov).filter(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) : activos();
+  const prods = S.dist.buscar ? base.filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : dprov ? base : base.filter(p => cat === 'todas' || p.categoria_id === cat);
   const cats = [['coc', 'Cocina'], ...S.cats.filter(c => c.id !== 'coc').map(c => [c.id, c.nombre]), ['todas', 'Todo']];
   const bloq = s => pasado || (DIST_EDITABLE ? (!envioDe(s, F) && S.listaOk && !!listoDe(F, s)) : (!!envioDe(s, F) || (S.listaOk && !!listoDe(F, s))));
   const receta = p => p.categoria_id === 'coc' ? `<input class="receta" data-receta="${p.id}" value="${h(S.recetas[F]?.[p.id] || '')}" placeholder="Receta del día (opcional)" ${pasado ? 'disabled' : ''} aria-label="Receta del día de ${h(p.nombre)}">` : '';
@@ -1359,8 +1362,8 @@ function vPedido() {
     <div class="row"><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
    </div>
    ${F < hoy() ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}`;
-  const filtros = `<div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
-   <div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>`;
+  const filtros = `<div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">${S.ppOk ? `<select data-key="dist.prov" aria-label="Proveedor" style="min-width:200px"><option value="">Todos los proveedores</option>${provsConBodega(F).map(p => `<option value="${p.id}" ${dprov === p.id ? 'selected' : ''}>${h(p.nombre)}</option>`).join('')}</select>` : ''}</div>
+   ${dprov ? (prods.length ? '' : '<div class="note small">No hay nada de este proveedor en bodega.</div>') : `<div class="chips">${cats.map(([k, l]) => `<button class="chip" data-act="dcat" data-v="${k}" aria-pressed="${cat === k}">${h(l)}</button>`).join('')}</div>`}`;
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
     return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}</div>`;
   const vistaSel = `<div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Cómo ver la distribución">${[['camiones', 'Camiones'], ['suc', 'Por sucursal'], ['todas', 'Todas juntas']].map(([k, l]) => `<button data-act="dvista" data-v="${k}" aria-pressed="${S.dist.vista === k}">${l}</button>`).join('')}</div>${cam && !pasado ? '<button class="btn" data-act="llenarBase">Llenar con el pedido base</button>' : ''}</div>`;
@@ -1540,8 +1543,8 @@ function camPie(F, s, pid, b) {
 }
 function camItem(F, x) {
   const asig = sum(S.suc.map(s => S.pedidos[F]?.[s.id]?.[x.id] || 0)); const tot = camTotalDia(F, x.id);
-  const over = tot != null && asig > tot;
-  return `<span class="cam-pn">${h(x.nombre)}${tot != null ? `<span class="cam-mini"><i style="width:${tot > 0 ? Math.min(100, asig / tot * 100) : 0}%"></i></span>` : ''}</span><span class="cam-pc ${over ? 'neg' : ''}">${tot == null ? (asig ? asig + ' u' : 'cocina') : asig + '/' + tot}</span>`;
+  const over = tot != null && asig > tot; const listo = tot > 0 && asig === tot;
+  return `<span class="cam-pn">${listo ? '<span class="cam-cero" aria-label="repartido todo">✓</span> ' : ''}${h(x.nombre)}${tot != null ? `<span class="cam-mini"><i style="width:${tot > 0 ? Math.min(100, asig / tot * 100) : 0}%"></i></span>` : ''}</span><span class="cam-pc ${over ? 'neg' : ''}">${tot == null ? (asig ? asig + ' u' : 'cocina') : asig + '/' + tot}</span>`;
 }
 function cuerpoCamiones(F, prods, pasado, bloq) {
   if (!prods.some(p => p.id === S.dist.prod)) S.dist.prod = prods[0]?.id ?? null;
@@ -2610,12 +2613,12 @@ const POS_K = 'grt-pos';
 function posGuardar() {
   if (S.mode !== 'office' || !S.uid) return;
   try { sessionStorage.setItem(POS_K, JSON.stringify({ uid: S.uid, view: S.view, y: window.scrollY,
-    dist: { vista: S.dist.vista, cat: S.dist.cat, suc: S.dist.suc, prod: S.dist.prod, fecha: S.dist.fecha }, armF: S.arm.fecha, envF: S.envF, ingCat: S.ing.cat, ing: { compra: S.ing.compra, prov: S.ing.prov, qty: S.ing.qty } })); } catch { }
+    dist: { vista: S.dist.vista, cat: S.dist.cat, prov: S.dist.prov, suc: S.dist.suc, prod: S.dist.prod, fecha: S.dist.fecha }, armF: S.arm.fecha, envF: S.envF, ingCat: S.ing.cat, ing: { compra: S.ing.compra, prov: S.ing.prov, qty: S.ing.qty } })); } catch { }
 }
 function posLeer(uid) { S.uid = uid; try { const p = JSON.parse(sessionStorage.getItem(POS_K) || 'null'); return p && p.uid === uid ? p : null; } catch { return null; } }
 function posAplicar(p) {
   if (typeof p.view === 'string') S.view = p.view;
-  const d = p.dist || {}; for (const k of ['vista', 'cat', 'suc', 'prod']) if (d[k] != null) S.dist[k] = d[k];
+  const d = p.dist || {}; for (const k of ['vista', 'cat', 'prov', 'suc', 'prod']) if (d[k] != null) S.dist[k] = d[k];
   if (esFecha(d.fecha) && (d.fecha >= hoy() || DIST_EDITABLE)) S.dist.fecha = d.fecha;
   if (p.armF === 'pend' || (esFecha(p.armF) && p.armF >= hoy())) S.arm.fecha = p.armF;
   if (esFecha(p.envF)) S.envF = p.envF; if (p.ingCat) S.ing.cat = p.ingCat;
@@ -2787,7 +2790,7 @@ document.addEventListener('click', async ev => {
           const cod = await rpc('armar_envio_extra', { p_sucursal: X.suc, p_fecha: F, p_items: items, p_motivo: X.motivo.trim() });
           S.ext = { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }; toast(`${h(cod)} armado. Cuando salga, márquelo aquí y muestre el QR.`); await cargarOficina(); });
         return; }
-      case 'dcat': S.dist.cat = v; S.dist.buscar = ''; break;
+      case 'dcat': S.dist.cat = v; S.dist.buscar = ''; S.dist.prov = ''; break;
       case 'dProd': S.dist.prod = +v; break;
       case 'dVerCam': S.dist.ver = S.dist.ver === v ? null : v; break;
       case 'dMas': case 'dMenos': { const F = S.dist.fecha, pid = b.dataset.p ? +b.dataset.p : S.dist.prod; if (pid == null || (F < hoy() && !DIST_EDITABLE) || !puedeDistribuir()) return;
@@ -3156,6 +3159,7 @@ document.addEventListener('change', async ev => {
   if (k === 'pk.n') { if (!(+S.pk.n > 0)) S.pk.n = '1'; render(); }
   if (k.startsWith('oc.qty') || k === 'oc.prov' || k.startsWith('oc.provDe')) { render(); return; }
   if (k === 'ing.prov') { render(); return; }
+  if (k === 'dist.prov') { S.dist.prod = null; S.dist.buscar = ''; S.dist.vista = 'camiones'; render(); return; }
   if (k === 'np.cat' || k === 'ing.compra') { if (k === 'ing.compra') { S.ing.qty = {}; S.ing.buscar = ''; } render(); }
   if (k === 'planAdd' && ev.target.value) { S.plan[S.planEdit].items[ev.target.value] = 1; render(); }
   if (k.startsWith('visit.counts') || k.startsWith('plan.')) render();
