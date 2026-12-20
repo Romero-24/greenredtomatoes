@@ -2914,7 +2914,7 @@ document.addEventListener('click', async ev => {
       case 'wmode': S.sem.modo = v; break;
       case 'semPrev': S.sem.lunes = addDays(S.sem.lunes, -7); S.sem.rows = null; break;
       case 'semNext': S.sem.lunes = addDays(S.sem.lunes, 7); S.sem.rows = null; break;
-      case 'vStart': { const pool = activos().filter(p => !isOwner() || S.costos[p.id] != null); const pick = [];
+      case 'vStart': { const pool = activos().filter(p => !esLibre(p) && (!isOwner() || S.costos[p.id] != null)); const pick = [];
         while (pick.length < 3 && pick.length < pool.length) { const p = pool[Math.floor(Math.random() * pool.length)].id; if (!pick.includes(p)) pick.push(p); }
         S.visit = { suc: v, res: {}, notes: {}, conteo: pick, counts: {} }; break; }
       case 'vCancel': S.visit = null; break;
