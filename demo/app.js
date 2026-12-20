@@ -650,10 +650,18 @@ function htmlLista(m) {
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${m.destino === 'inv' ? 'Inventario con foto' : 'Lista en papel'}"><h2>${m.destino === 'inv' ? 'Inventario de ' + h(sucNombre(m.suc)) + ' con foto' : 'Lista en papel'}</h2>${fotos}${cuerpo}
    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>${m.destino === 'inv' ? `Poner ${n} en Contado` : `Poner ${n} en el carrito`}</button>` : ''}</div></div></div>`;
 }
+// Granel: caja, saco, bolsa, manojo, libra… (no se cuenta en sucursal)
+const GRANEL = [[/^(cajas?|cj)\b/i, 'caja'], [/^(sacos?)\b/i, 'saco'], [/^(bolsas?|b\/)/i, 'bolsa'], [/^(bandejas?)\b/i, 'bandeja'], [/^(manojos?|rollos?|r\/)/i, 'manojo'], [/^(lbs?\.?|libras?)(?=\s|$)/i, 'libra'], [/^(kg|kilos?)\b/i, 'kilo'], [/^(quintal(es)?|qq)\b/i, 'quintal'], [/^(arrobas?|@)/i, 'arroba'], [/^(c\/)/i, 'c/']];
+function granel(texto) {
+  let t = String(texto || '').replace(/\s+/g, ' ').trim().replace(/^\d+([.,]\d+)?\s*/, '');
+  for (const [re, u] of GRANEL) { const m = t.match(re); if (m) { const resto = t.slice(m[0].length).replace(/^[\s\-–.:]+/, '').replace(/^de\s+/i, '').trim(); if (resto.length >= 2 && !/^(basura|papel|pl[aá]stic|hielo|regalo|\d)/i.test(resto)) return { nombre: resto, unidad: u }; } }
+  return null;
+}
 // Producto que no está en el catálogo: se crea con el nombre leído (categoría según el proveedor o lo demás de la foto)
 async function crearLeido(texto, prov, vecinos = [], mp = false) {
-  let nombre = String(texto || '').replace(/\s+/g, ' ').trim(); if (nombre.length < 2) throw new Error('El nombre leído es muy corto. Elija el producto.');
-  if (nombre === nombre.toUpperCase()) nombre = nombre.charAt(0) + nombre.slice(1).toLowerCase();
+  const gr = granel(texto); let nombre = gr ? gr.nombre : String(texto || '').replace(/\s+/g, ' ').trim(); if (nombre.length < 2) throw new Error('El nombre leído es muy corto. Elija el producto.');
+  if (nombre === nombre.toUpperCase() || /^[a-záéíóúñ]/.test(nombre)) nombre = nombre.charAt(0).toUpperCase() + (nombre === nombre.toUpperCase() ? nombre.slice(1).toLowerCase() : nombre.slice(1));
+  if (gr) nombre += ' (' + gr.unidad + ')';
   const ya = S.prods.find(p => norm(p.nombre) === norm(nombre)); if (ya) return ya.id;
   const cuenta = {}; const sumar = c => { if (c && (!mp || S.cats.find(x => x.id === c)?.materia_prima)) cuenta[c] = (cuenta[c] || 0) + 1; };
   if (prov) S.pp.filter(x => x.proveedor_id === prov).forEach(x => sumar(S.P[x.producto_id]?.categoria_id));
@@ -661,6 +669,7 @@ async function crearLeido(texto, prov, vecinos = [], mp = false) {
   const cat = Object.entries(cuenta).sort((a, b) => b[1] - a[1])[0]?.[0] || (S.cats.find(c => !!c.materia_prima === mp) || S.cats[0]).id;
   const id = await rpc('crear_producto', { p_nombre: nombre, p_categoria: cat, p_por_paquete: S.cats.find(c => c.id === cat)?.paquete_default || 1, p_costo: null });
   const p = { id, nombre, categoria_id: cat, por_paquete: S.cats.find(c => c.id === cat)?.paquete_default || 1, activo: true };
+  if (gr) { const { error } = await sb.from('productos').update({ libre: true }).eq('id', id); if (!error) p.libre = true; }
   S.prods.push(p); S.P[id] = p; return id;
 }
 async function liCrear(i) {
@@ -1883,19 +1892,20 @@ function vProductos() {
    ${own ? `<td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : dec4(S.costos[p.id])}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>` : ''}
    <td class="r"><input class="pack-in" data-prod="${p.id}" data-field="pack" inputmode="numeric" value="${p.por_paquete}" aria-label="Unidades por paquete"> <span class="muted small">u</span></td>
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
-   ${own ? `<td class="r"><button class="toggle" data-act="plibre" data-v="${p.id}" aria-pressed="${!p.libre}"><i></i>${p.libre ? 'Libre' : 'Sí'}</button></td>` : ''}
+   <td class="r"><button class="toggle" data-act="plibre" data-v="${p.id}" aria-pressed="${!p.libre}"><i></i>${p.libre ? 'Libre' : 'Sí'}</button></td>
    <td class="r"><button class="toggle" data-act="pact" data-v="${p.id}" aria-pressed="${p.activo}"><i></i>${p.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`; }).join('');
   return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.') + volverBanner('el producto nuevo abajo, en "Agregar producto"') + `
   ${sin ? `<div class="banner"><span><b>${sin} productos sin costo.</b> No suman en dinero en el cierre semanal hasta que se les ponga precio.</span><button class="btn" data-act="pf" data-v="sincosto">Ver cuáles</button></div>` : ''}
   <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}${own ? `<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button>` : ''}</div>
   <div class="row"><input id="pbuscar" data-buscar="prod" value="${h(S.pbuscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
-  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th>${own ? '<th class="r">Se cuenta</th>' : ''}<th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
+  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th><th class="r">Se cuenta</th><th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="${own ? 6 : 5}" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
   <section class="panel stack"><h2>Agregar producto</h2>
    <div class="row" style="align-items:flex-end;gap:14px">
     <div class="field" style="flex:2;min-width:200px"><label for="npn">Nombre</label><input id="npn" data-key="np.name" value="${h(S.np.name)}" placeholder="Ej. Jugo de naranja"></div>
     <div class="field" style="flex:1;min-width:160px"><label for="npc">Categoría</label><select id="npc" data-key="np.cat">${S.cats.map(c => `<option value="${c.id}"${S.np.cat === c.id ? ' selected' : ''}>${h(c.nombre)}</option>`).join('')}</select></div>
     ${own ? `<div class="field" style="width:120px"><label for="npco">Costo ($)</label><input id="npco" data-key="np.cost" inputmode="decimal" value="${h(S.np.cost)}" placeholder="0.00"></div>` : ''}
     <div class="field" style="width:120px"><label for="npp">Por paquete</label><input id="npp" data-key="np.pack" inputmode="numeric" value="${h(S.np.pack)}" placeholder="${S.cats.find(c => c.id === S.np.cat)?.paquete_default || 10}"></div>
+    <div class="field"><label>Se cuenta</label><button class="toggle" data-act="npLibre" aria-pressed="${!S.np.libre}"><i></i>${S.np.libre ? 'Libre' : 'Sí'}</button></div>
     <button class="btn primary" data-act="padd">Agregar</button>
    </div></section>`;
 }
@@ -2915,11 +2925,13 @@ document.addEventListener('click', async ev => {
       case 'ckDel': await q(sb.from('checklist_items').update({ activo: false }).eq('id', +v)); S.checklist = S.checklist.filter(c => c.id !== +v); break;
       case 'ckAdd': { const t = (S.newItem || '').trim(); if (!t) return; const row = await q(sb.from('checklist_items').insert({ texto: t, orden: S.checklist.length + 1 }).select().single()); S.checklist.push(row); S.newItem = ''; break; }
       case 'pf': S.pf = v; break;
+      case 'npLibre': S.np.libre = !S.np.libre; break;
       case 'plibre': { const p = S.P[v]; if (!('libre' in p)) { toast('Falta correr el SQL 37.'); break; } await q(sb.from('productos').update({ libre: !p.libre }).eq('id', p.id)); p.libre = !p.libre; toast(p.libre ? h(p.nombre) + ': libre, ya no se cuenta en sucursales' : h(p.nombre) + ': se cuenta otra vez'); break; }
       case 'pact': { const p = S.P[v]; await q(sb.from('productos').update({ activo: !p.activo }).eq('id', p.id)); p.activo = !p.activo; toast(p.activo ? h(p.nombre) + ' activo de nuevo' : h(p.nombre) + ' desactivado: ya no aparece en tablets ni en ingresos'); break; }
       case 'padd': { const N = S.np; const name = (N.name || '').trim(); if (!name) { toast('Escriba el nombre del producto.'); return; }
         if (S.prods.some(p => norm(p.nombre) === norm(name))) { toast('Ya existe un producto con ese nombre.'); return; }
         const cost = parseFloat(N.cost); const id = await rpc('crear_producto', { p_nombre: name, p_categoria: N.cat, p_por_paquete: parseInt(N.pack) || S.cats.find(c => c.id === N.cat)?.paquete_default || 10, p_costo: isNaN(cost) ? null : cost });
+        if (N.libre) { const { error } = await sb.from('productos').update({ libre: true }).eq('id', id); if (error) toast('Se agregó, pero falta correr el SQL 37 para marcarlo libre.'); }
         S.np = { name: '', cat: N.cat, cost: '', pack: '' }; S.pf = N.cat; await cargarOficina();
         if (S.volver === 'compras') { S.volver = null; S.view = 'compras'; S.oc.buscar = name; S.oc.qty[id] = '1'; toast(h(name) + ' agregado al catálogo y al pedido. Ajuste la cantidad.'); render(); window.scrollTo(0, 0); return; }
         toast(h(name) + ' agregado al catálogo'); return; }
