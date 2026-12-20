@@ -115,6 +115,7 @@ const sucNombre = id => (S.sucTodas || S.suc).find(s => s.id === id)?.nombre || 
 const activos = () => S.prods.filter(p => p.activo);
 // Materia prima (SQL 31): se cuenta aparte, no en el cierre diario de la tablet
 const esMP = p => !!S.cats.find(c => c.id === p?.categoria_id)?.materia_prima;
+const esLibre = p => !!p?.libre; // solo costo: no se cuenta en sucursales
 const hayMP = () => S.cats.some(c => c.materia_prima);
 
 /* =================== arranque y sesión =================== */
@@ -424,7 +425,7 @@ function vInvSuc() {
   const ex = S.exist[I.suc] || {}; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
   const grupo = hayMP() ? (I.grupo || 'todo') : 'todo';
   const sinMP = I.suc === 'soho'; // la materia prima de Soho se lleva en Cascadas
-  const prods = S.prods.filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => !sinMP || !esMP(p) || ex[p.id]).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
+  const prods = S.prods.filter(p => !esLibre(p)).filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => !sinMP || !esMP(p) || ex[p.id]).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
     .sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre));
   const tot = Object.entries(ex).reduce((a, [pid, n]) => ({ u: a.u + Math.max(0, n), v: a.v + Math.max(0, n) * (S.costos[pid] || 0) }), { u: 0, v: 0 });
   const nCambios = Object.values(I.vals).filter(v => v !== '').length;
@@ -1882,12 +1883,13 @@ function vProductos() {
    ${own ? `<td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : dec4(S.costos[p.id])}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>` : ''}
    <td class="r"><input class="pack-in" data-prod="${p.id}" data-field="pack" inputmode="numeric" value="${p.por_paquete}" aria-label="Unidades por paquete"> <span class="muted small">u</span></td>
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
+   ${own ? `<td class="r"><button class="toggle" data-act="plibre" data-v="${p.id}" aria-pressed="${!p.libre}"><i></i>${p.libre ? 'Libre' : 'Sí'}</button></td>` : ''}
    <td class="r"><button class="toggle" data-act="pact" data-v="${p.id}" aria-pressed="${p.activo}"><i></i>${p.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`; }).join('');
   return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.') + volverBanner('el producto nuevo abajo, en "Agregar producto"') + `
   ${sin ? `<div class="banner"><span><b>${sin} productos sin costo.</b> No suman en dinero en el cierre semanal hasta que se les ponga precio.</span><button class="btn" data-act="pf" data-v="sincosto">Ver cuáles</button></div>` : ''}
   <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}${own ? `<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button>` : ''}</div>
   <div class="row"><input id="pbuscar" data-buscar="prod" value="${h(S.pbuscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
-  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th><th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
+  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th>${own ? '<th class="r">Se cuenta</th>' : ''}<th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
   <section class="panel stack"><h2>Agregar producto</h2>
    <div class="row" style="align-items:flex-end;gap:14px">
     <div class="field" style="flex:2;min-width:200px"><label for="npn">Nombre</label><input id="npn" data-key="np.name" value="${h(S.np.name)}" placeholder="Ej. Jugo de naranja"></div>
@@ -2179,7 +2181,7 @@ async function cargarTablet() {
   render();
   try {
     const [prods, personal, envios, cierre] = await Promise.all([
-      q(sb.from('productos').select('id,nombre,categoria_id,por_paquete,activo').eq('activo', true).order('id')),
+      sb.from('productos').select('id,nombre,categoria_id,por_paquete,activo,libre').eq('activo', true).order('id').then(r => r.error ? q(sb.from('productos').select('id,nombre,categoria_id,por_paquete,activo').eq('activo', true).order('id')) : r.data),
       q(sb.rpc('personal_de_mi_sucursal')),
       q(sb.from('envios').select('id,codigo,fecha,estado,salio_en,salio_por,entregado_en,entregado_por, paquetes(codigo,producto_id,unidades)').order('id')),
       q(sb.from('cierres').select('firmado_por,cerrado_en').eq('fecha', hoy()).maybeSingle()),
@@ -2332,7 +2334,7 @@ const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLow
 const vendido = (cd, pid) => +cd.vend[pid] || 0;
 const sinProductos = () => !(S.t.relevantes && S.t.relevantes.length);
 function ordenCierre() { const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i])); const cd = S.t.cd || {};
-  const base = S.t.prods.filter(p => !esMP(p)).filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || cd.vend?.[p.id] !== undefined);
+  const base = S.t.prods.filter(p => !esMP(p) && !esLibre(p)).filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || cd.vend?.[p.id] !== undefined);
   return base.slice().sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre)); }
 function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], client: uuid(), paso: 1, buscar: '' }; }
 const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Lo vendido', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
@@ -2360,7 +2362,7 @@ function tCierre() {
    <div class="sticky-foot"><span class="muted">${cd.lectura ? 'Cinta leída.' : DEMO ? '' : 'La foto es opcional.'}</span><button class="tbtn primary" data-act="cdPaso" data-v="2" style="margin-left:auto">Seguir: lo vendido →</button></div>`;
 
   if (cd.paso === 2) {
-    const otros = S.t.prods.filter(x => !esMP(x) && !prods.some(y => y.id === x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre));
+    const otros = S.t.prods.filter(x => !esMP(x) && !esLibre(x) && !prods.some(y => y.id === x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre));
     const agregar = otros.length ? `<select id="cdagregar" class="vt-add" aria-label="Agregar otro producto"><option value="">+ Agregar otro producto que vendió…</option>${otros.map(x => `<option value="${x.id}">${h(x.nombre)}</option>`).join('')}</select>` : '';
     const lista = cd.buscar ? prods.filter(p => norm(p.nombre).includes(norm(cd.buscar))) : prods;
     const grupos = S.cats.map(c => ({ c, ps: lista.filter(p => p.categoria_id === c.id) })).filter(g => g.ps.length);
@@ -2913,6 +2915,7 @@ document.addEventListener('click', async ev => {
       case 'ckDel': await q(sb.from('checklist_items').update({ activo: false }).eq('id', +v)); S.checklist = S.checklist.filter(c => c.id !== +v); break;
       case 'ckAdd': { const t = (S.newItem || '').trim(); if (!t) return; const row = await q(sb.from('checklist_items').insert({ texto: t, orden: S.checklist.length + 1 }).select().single()); S.checklist.push(row); S.newItem = ''; break; }
       case 'pf': S.pf = v; break;
+      case 'plibre': { const p = S.P[v]; if (!('libre' in p)) { toast('Falta correr el SQL 37.'); break; } await q(sb.from('productos').update({ libre: !p.libre }).eq('id', p.id)); p.libre = !p.libre; toast(p.libre ? h(p.nombre) + ': libre, ya no se cuenta en sucursales' : h(p.nombre) + ': se cuenta otra vez'); break; }
       case 'pact': { const p = S.P[v]; await q(sb.from('productos').update({ activo: !p.activo }).eq('id', p.id)); p.activo = !p.activo; toast(p.activo ? h(p.nombre) + ' activo de nuevo' : h(p.nombre) + ' desactivado: ya no aparece en tablets ni en ingresos'); break; }
       case 'padd': { const N = S.np; const name = (N.name || '').trim(); if (!name) { toast('Escriba el nombre del producto.'); return; }
         if (S.prods.some(p => norm(p.nombre) === norm(name))) { toast('Ya existe un producto con ese nombre.'); return; }
