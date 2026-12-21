@@ -744,16 +744,20 @@ function facDifHTML() {
   return d.length ? `<div class="flash warn small"><b>No cuadra con lo contado:</b><br>${d.join('<br>')}</div>` : '<div class="flash ok small">La factura cuadra con lo contado.</div>';
 }
 // Precios de la factura → costo por unidad. Solo la dueña ve y cambia costos.
+// IVA 13%: en crédito fiscal los precios de las líneas vienen sin IVA y se suma abajo. Se detecta solo si el total = líneas × 1.13
+const ivaAuto = L => { const s = sum((L?.items || []).filter(it => !it.ignorar && it.monto != null).map(it => +it.monto || 0)); const t = +L?.total;
+  return s > 0 && t > 0 && Math.abs(t - s * 1.13) / t < 0.02; };
+const conIva = L => L?.iva ?? (L ? (L.iva = ivaAuto(L)) : false);
 function preciosLeidos(L) {
-  const out = {}; for (const it of L?.items || []) { if (it.producto_id == null || it.ignorar || out[it.producto_id] != null) continue;
+  const out = {}; const k = conIva(L) ? 1.13 : 1; for (const it of L?.items || []) { if (it.producto_id == null || it.ignorar || out[it.producto_id] != null) continue;
     const c = +it.cantidad > 0 && it.monto != null ? +it.monto / +it.cantidad : it.precio_unitario != null ? +it.precio_unitario : null;
-    if (c != null && isFinite(c) && c > 0) out[it.producto_id] = Math.round(c * 10000) / 10000; }
+    if (c != null && isFinite(c) && c > 0) out[it.producto_id] = Math.round(c * k * 10000) / 10000; }
   return out;
 }
 function preciosHTML(L, vals, key) {
   const leidos = preciosLeidos(L); const pids = Object.keys(leidos).map(Number).sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''));
   if (!pids.length) return '';
-  return `<details open><summary><b>Precios</b> <span class="muted small">costo por unidad</span></summary><div class="tbl-wrap"><table class="small"><thead><tr><th>Producto</th><th class="r">Costo actual</th><th class="r">Factura</th></tr></thead><tbody>
+  return `<details open><summary><b>Precios</b> <span class="muted small">costo por unidad</span></summary><div class="row" style="margin:6px 0"><button class="chip" data-act="facIva" data-v="${key}" aria-pressed="${conIva(L)}">${conIva(L) ? '✓ ' : ''}Sumar IVA 13%</button></div><div class="tbl-wrap"><table class="small"><thead><tr><th>Producto</th><th class="r">Costo actual</th><th class="r">Factura</th></tr></thead><tbody>
     ${pids.map(pid => { const v = vals[pid] ?? dec4(leidos[pid]); const act = S.costos[pid]; const dif = act == null || Math.abs(numFac(v) - act) > 0.00005;
       return `<tr class="${dif ? 'oc-en' : ''}"><td>${h(S.P[pid]?.nombre || 'Producto ' + pid)}</td><td class="r muted">${act == null ? '—' : money(act)}</td><td class="r"><span class="money-in">$<input data-precio="${key}|${pid}" inputmode="decimal" value="${h(v)}" style="width:90px;text-align:right" aria-label="Costo de ${h(S.P[pid]?.nombre || '')}"></span></td></tr>`; }).join('')}
   </tbody></table></div></details>`;
@@ -2850,6 +2854,8 @@ document.addEventListener('click', async ev => {
       case 'dEdEnv': abrirEdEnv(v); return;
       case 'eiAbrir': eiAbrir(); return;
       case 'facEditar': facEditar(); return;
+      case 'facIva': { const L = v === 'fac' ? S.modal?.f?.lectura : S.ing.fac?.lectura; if (!L) return; L.iva = !conIva(L);
+        if (v === 'fac') { S.modal.precios = {}; renderModal(); } else { S.ing.fac.precios = {}; facRefrescar(); } return; }
       case 'facPrecios': { const m = S.modal; const c = preciosCambios(m.f.lectura, m.precios || {}); if (!c.length) { toast('Los costos ya están al día.'); return; }
         m.busy = true; renderModal(); try { const n = await aplicarPrecios(c); toast(n + (n === 1 ? ' costo actualizado.' : ' costos actualizados.')); m.precios = {}; } catch (e) { m.err = errMsg(e); }
         m.busy = false; if (S.modal === m) renderModal(); return; }
