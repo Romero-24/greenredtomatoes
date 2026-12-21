@@ -176,6 +176,8 @@ async function cargarCatalogo() {
   ]);
   S.sucTodas = suc; S.suc = suc.filter(x => x.activa !== false); S.cats = cats; S.prods = prods; S.P = Object.fromEntries(prods.map(p => [p.id, p])); S.checklist = check;
 }
+// Supabase devuelve máximo 1000 filas por consulta: pide por páginas hasta traer todo
+async function todasFilas(mk, n = 1000) { const out = []; for (let i = 0; ; i += n) { const { data, error } = await mk().range(i, i + n - 1); if (error) throw error; out.push(...(data || [])); if (!data || data.length < n) return out; } }
 async function cargarOficina() {
   try {
     await cargarCatalogo();
@@ -206,7 +208,7 @@ async function cargarOficina() {
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
     const [pedsF, exis, compras, merP, facts, provProd, gastos] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
-      opc(sb.rpc('existencias')),
+      opc(todasFilas(() => sb.rpc('existencias').neq('cantidad', 0)).then(data => ({ data }), error => ({ error }))),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
       opc(sb.from('mermas').select('id').eq('estado', 'pendiente')),
       opc(sb.from('facturas').select('*, proveedores(nombre)').order('id', { ascending: false }).limit(400)),
