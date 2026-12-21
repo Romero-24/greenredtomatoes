@@ -73,14 +73,15 @@ const ICON = {
   proveedores: NI('<path d="M3 21h18M5 21V8l7-5 7 5v13"/><path d="M9 21v-6h6v6"/>'),
   qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
+ICON.miasis = ICON.asistencia;
 const NAV = {
   duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas'], ['pagos', 'Pagos']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas']]],
   ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]],
   ['Personal', [['asistencia', 'Asistencia']]], ['Administración', [['semana', 'Cierre semanal'], ['invsuc', 'Inventario sucursales'], ['productos', 'Productos'], ['proveedores', 'Proveedores'], ['equipo', 'Equipo']]]],
-  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['pagos', 'Pagos'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]]],
+  operaciones: [['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas'], ['proveedores', 'Proveedores']]], ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['pagos', 'Pagos'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]], ['Personal', [['miasis', 'Mi asistencia']]]],
 };
 // Menú según el enfoque (si no está aquí, usa el del rol)
-const NAV_ENFOQUE = { distribucion: [['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos']]], ['Catálogo', [['productos', 'Productos'], ['proveedores', 'Proveedores']]]] };
+const NAV_ENFOQUE = { distribucion: [['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos']]], ['Catálogo', [['productos', 'Productos'], ['proveedores', 'Proveedores']]], ['Personal', [['miasis', 'Mi asistencia']]]] };
 const VIEW_INICIAL = { inventario: 'ingreso', distribucion: 'armado', supervision: 'supervision' };
 const ST = {
   armado: '<span class="pill neutral">Armado, en bodega</span>',
@@ -111,7 +112,7 @@ const S = {
   t: { view: 'home', envios: [], personal: [], prods: [], cerrado: null, scan: null, cd: null, online: navigator.onLine, queue: store.get('queue', []), syncing: false, msg: '' },
 };
 const isOwner = () => S.perfil?.rol === 'duena';
-const sucNombre = id => (S.sucTodas || S.suc).find(s => s.id === id)?.nombre || id;
+const sucNombre = id => (S.sucTodas || S.suc).find(s => s.id === id)?.nombre || (id == null ? 'Bodega' : id);
 const activos = () => S.prods.filter(p => p.activo);
 // Materia prima (SQL 31): se cuenta aparte, no en el cierre diario de la tablet
 const esMP = p => !!S.cats.find(c => c.id === p?.categoria_id)?.materia_prima;
@@ -190,7 +191,7 @@ async function cargarOficina() {
       q(sb.from('cierres').select('*').gte('fecha', addDays(hoy(), -3)).order('fecha', { ascending: false })),
       q(sb.from('visitas').select('*, visita_respuestas(*), visita_conteos(*)').gte('fecha', addDays(hoy(), -35)).order('fecha', { ascending: false })),
       q(sb.from('ingresos').select('*,proveedores(nombre),ingreso_items(unidades)').order('id', { ascending: false }).limit(10)),
-      q(sb.from('perfiles').select('nombre,rol,enfoque,sucursal_id')),
+      q(sb.from('perfiles').select('user_id,nombre,rol,enfoque,sucursal_id')).catch(() => q(sb.from('perfiles').select('nombre,rol,enfoque,sucursal_id'))),
       sb.from('distribucion_lista').select('fecha').gte('fecha', hoy()).then(r => r.error ? [] : r.data, () => []),
       sb.from('ingresos').select('id,proveedor_id,ingreso_items(producto_id)').order('id', { ascending: false }).limit(400).then(r => r.error ? [] : r.data || [], () => []),
     ]);
@@ -2006,6 +2007,7 @@ async function subirFotoAsis(item) {
   item.args.p_foto = path; delete item.foto64;
 }
 async function asGuardar() {
+  if (S.mode === 'office') return miAsisGuardar();
   const a = S.t.as; a.busy = true; a.err = ''; render();
   const item = a.item ||= { tipo: 'as', rpc: 'marcar_asistencia', nombre: a.nombre, foto64: a.foto.data, args: { p_codigo: a.codigo, p_foto: null, p_client: uuid(), p_en: a.foto.en } };
   if (a.motivo) item.args.p_motivo = a.motivo;
@@ -2019,6 +2021,35 @@ async function asGuardar() {
   }
   a.busy = false; a.paso = 'hecho'; render();
   clearTimeout(asGuardar.t); asGuardar.t = setTimeout(() => { if (S.t.view === 'asis' && S.t.as?.paso === 'hecho') { S.t.as = null; S.t.view = 'home'; render(); } }, 6000);
+}
+
+/* ---------- Oficina: mi asistencia (desde su propia sesión) ---------- */
+const asisFoto = () => S.t.as?.paso === 'foto' && !S.t.as.foto && ((S.mode === 'tablet' && S.t.view === 'asis') || (S.mode === 'office' && S.view === 'miasis'));
+function vMiAsis() {
+  if (!S.t.as?.of) { S.t.as = { ...nuevaMarca(), of: true, paso: 'cargando' }; miAsisBuscar(); }
+  const a = S.t.as;
+  return head(fechaLarga(), 'Mi asistencia', '') + (a.paso === 'cargando' ? CARGA('Cargando…', true) : a.fatal ? `<div class="err">${h(a.fatal)}</div>` : `<div class="miasis">${tAsis()}</div>`);
+}
+async function miAsisBuscar() {
+  const a = S.t.as;
+  try { const x = (await q(sb.rpc('mi_asistencia_quien')))[0]; a.nombre = x.nombre; a.siguiente = x.siguiente; a.hora = (x.hora_minima || '5:00 pm').replace(/^0/, ''); a.temprano = !!x.temprano; a.paso = a.temprano ? 'motivo' : 'foto'; }
+  catch (e) { a.fatal = /mi_asistencia|function|404/i.test(errMsg(e)) ? 'Falta correr el SQL 38 en Supabase.' : errMsg(e); a.paso = 'error'; }
+  if (S.t.as === a) render();
+}
+async function miAsisGuardar() {
+  const a = S.t.as; a.busy = true; a.err = ''; render();
+  try {
+    a.cli ||= uuid();
+    if (!a.fotoPath) { const path = `oficina/${S.uid}/${hoy()}/${a.cli}.jpg`;
+      const up = await sb.storage.from('asistencia').upload(path, b64aBlob(a.foto.data), { contentType: 'image/jpeg', upsert: false });
+      if (up.error && !/exist|duplicate/i.test(errMsg(up.error))) throw up.error; a.fotoPath = path; }
+    a.res = (await q(sb.rpc('marcar_mi_asistencia', { p_foto: a.fotoPath, p_client: a.cli, p_motivo: a.motivo || null })))[0];
+  } catch (e) {
+    a.busy = false;
+    if (!esRed(e) && /motivo/i.test(errMsg(e))) { a.temprano = true; a.paso = 'motivo'; a.err = errMsg(e); render(); return; }
+    a.err = esRed(e) ? 'Sin internet. Intente de nuevo.' : 'No se pudo marcar: ' + errMsg(e); render(); return;
+  }
+  a.busy = false; a.paso = 'hecho'; render();
 }
 
 /* ---------- Dueña: panel de asistencia ---------- */
@@ -2042,7 +2073,7 @@ function jornadas(rows) {
   const out = {};
   for (const r of rows) {
     const dia = new Date(r.en).toLocaleDateString('en-CA', { timeZone: 'America/El_Salvador' });
-    const k = r.personal_id + '|' + dia; const j = out[k] ||= { personal_id: r.personal_id, dia, sucursal_id: r.sucursal_id, pares: [], abierta: null };
+    const quien = r.personal_id ?? 'u:' + r.user_id; const k = quien + '|' + dia; const j = out[k] ||= { personal_id: quien, dia, sucursal_id: r.sucursal_id, pares: [], abierta: null };
     if (r.tipo === 'entrada') { if (j.abierta) j.pares.push({ e: j.abierta, s: null }); j.abierta = r; }
     else { j.pares.push({ e: j.abierta, s: r }); j.abierta = null; }
   }
@@ -2050,7 +2081,7 @@ function jornadas(rows) {
     .sort((a, b) => b.dia.localeCompare(a.dia) || (a.pares[0]?.e?.en || '').localeCompare(b.pares[0]?.e?.en || ''));
 }
 const fotoMini = (r) => r?.foto && S.asis.urls?.[r.foto] ? `<a href="${S.asis.urls[r.foto]}" target="_blank" rel="noopener"><img class="asis-mini" src="${S.asis.urls[r.foto]}" alt="Foto"></a>` : '';
-const persona = id => S.personal.find(p => p.id === id) || { nombre: 'Empleado ' + id };
+const persona = id => /^u:/.test(id) ? { nombre: S.perfiles.find(p => p.user_id === id.slice(2))?.nombre || 'Oficina', sucursal_id: null, puesto: 'Oficina' } : S.personal.find(p => p.id === id) || { nombre: 'Empleado ' + id };
 const fmtHoras = x => { const hh = Math.floor(x), mm = Math.round((x - hh) * 60); return `${hh} h ${pad2(mm)} min`; };
 function vAsistencia() {
   if (!S.asis.rows && !S.asis.cargando) cargarAsis();
@@ -2066,9 +2097,9 @@ function vAsistencia() {
   <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
    <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucNombre(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
   ${(() => { const ant = rows.filter(r => r.anticipada); return ant.length ? `<section class="panel"><div class="panel-h"><h2 style="color:var(--terra)">Salidas antes de las 5:00 pm</h2><span class="muted">${ant.length}</span></div>
-   <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id).nombre)}</b><br><span class="muted small">${h(sucNombre(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
+   <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id ?? 'u:' + r.user_id).nombre)}</b><br><span class="muted small">${h(sucNombre(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
   <section class="panel"><div class="panel-h"><h2>Resumen · ${per[S.asis.periodo].toLowerCase()}</h2></div><div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Sucursal</th><th class="r">Días laborados</th><th class="r">Horas</th><th class="r">Sin salida</th></tr></thead><tbody>
-   ${Object.entries(resumen).map(([pid, o]) => { const p = persona(+pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(sucNombre(p.sucursal_id))}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
+   ${Object.entries(resumen).map(([pid, o]) => { const p = persona(/^u:/.test(pid) ? pid : +pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(sucNombre(p.sucursal_id))}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
   </tbody></table></div></section>
   <section class="panel"><div class="panel-h"><h2>Marcas</h2>${DEMO ? '' : '<span class="muted small">Toque una foto para verla grande</span>'}</div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
    ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${h(sucNombre((p.e || p.s).sucursal_id))}</td>
@@ -2187,7 +2218,7 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { miasis: vMiAsis, mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   const groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0, pagos: (S.gastos || []).filter(g => g.estado === 'pendiente').length };
@@ -2685,7 +2716,7 @@ function render() {
   queueMicrotask(() => { const b = document.querySelector(".bar"); if (b) document.documentElement.style.setProperty("--bar-h", b.offsetHeight + "px"); });
   if (S.mode !== 'tablet' || (S.t.view !== 'scan' && S.t.view !== 'qr')) pararCam();
   if (S.met.charts.length && (S.mode !== 'office' || S.view !== 'metricas')) { S.met.charts.forEach(c => c.destroy()); S.met.charts = []; }
-  if (S.mode !== 'tablet' || S.t.view !== 'asis' || S.t.as?.paso !== 'foto' || S.t.as?.foto) pararSelfie();
+  if (!asisFoto()) pararSelfie();
   const app = $('app');
   if (S.mode === 'boot') app.innerHTML = CARGA();
   else if (S.mode === 'login') { app.innerHTML = vLogin(); if (!S.login.busy) ($('luser').value ? $('lpass') : $('luser')).focus(); }
@@ -2696,6 +2727,7 @@ function render() {
   posGuardar();
   if (CAM && !CAM.v.isConnected) pararCam();
   if (S.mode === 'office' && S.view === 'metricas') dibujarMetricas();
+  if (S.mode === 'office' && asisFoto()) iniciarSelfie();
   if (S.mode === 'tablet') { renderNet(); if (S.t.view === 'qr') iniciarCam(); if (S.t.view === 'scan' && S.t.scan && !S.t.scan.confirm) { renderScanParts(); iniciarCam(); } if (S.t.view === 'asis' && S.t.as?.paso === 'foto' && !S.t.as.foto) iniciarSelfie(); }
 }
 
@@ -3037,7 +3069,7 @@ document.addEventListener('click', async ev => {
         if (x.codigo.length === 5) { await asBuscar(); return; } break; }
       case 'asFoto': if (!SELFIE) { toast('La cámara no está abierta. Toque Reintentar o use la cámara del teléfono.'); return; } tomarSelfie(); return;
       case 'camRetry': pararSelfie(); pararCam(); render(); return;
-      case 'asRepetir': S.t.as.foto = null; S.t.as.item = null; break;
+      case 'asRepetir': S.t.as.foto = null; S.t.as.item = null; S.t.as.fotoPath = null; S.t.as.cli = null; break;
       case 'asMotivo': S.t.as.motivoDet = $('asdet')?.value || ''; S.t.as.motivoTipo = v; S.t.as.err = ''; break;
       case 'asMotivoIr': S.t.as.paso = 'motivo'; S.t.as.err = ''; break;
       case 'asMotivoOk': { const x = S.t.as; const det = ($('asdet')?.value || '').trim(); x.motivoDet = det;
