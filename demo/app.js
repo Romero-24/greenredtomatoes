@@ -179,7 +179,7 @@ async function cargarOficina() {
   try {
     await cargarCatalogo();
     const desde = addDays(hoy(), -14);
-    const [provs, dias, items, envios, bodega, stock, bit, cierres, visitas, ingresos, perfiles, futuras] = await Promise.all([
+    const [provs, dias, items, envios, bodega, stock, bit, cierres, visitas, ingresos, perfiles, futuras, ultIng] = await Promise.all([
       q(sb.from('proveedores').select('*').order('id')),
       q(sb.from('plan_dias').select('*')), q(sb.from('plan_items').select('*')),
       q(sb.from('envios').select('*, paquetes(codigo,producto_id,unidades,estado,indice,de_total,creado_en), envio_items(producto_id,cantidad,recibido)').gte('fecha', desde).order('id', { ascending: false }))
@@ -192,11 +192,13 @@ async function cargarOficina() {
       q(sb.from('ingresos').select('*,proveedores(nombre),ingreso_items(unidades)').order('id', { ascending: false }).limit(10)),
       q(sb.from('perfiles').select('nombre,rol,enfoque,sucursal_id')),
       sb.from('distribucion_lista').select('fecha').gte('fecha', hoy()).then(r => r.error ? [] : r.data, () => []),
+      sb.from('ingresos').select('id,proveedor_id,ingreso_items(producto_id)').order('id', { ascending: false }).limit(400).then(r => r.error ? [] : r.data || [], () => []),
     ]);
     S.provs = provs; if (!S.ing.prov) S.ing.prov = provs[0]?.id;
     S.plan = Object.fromEntries(S.suc.map(s => [s.id, { days: dias.filter(d => d.sucursal_id === s.id).map(d => d.dia).sort(), items: Object.fromEntries(items.filter(i => i.sucursal_id === s.id).map(i => [i.producto_id, i.paquetes])) }]));
     S.envios = envios; S.paqBodega = bodega; S.stock = Object.fromEntries(stock.map(r => [r.producto_id, r]));
     S.bitacora = bit; S.cierres = cierres; S.visitas = visitas; S.ingresos = ingresos; S.perfiles = perfiles;
+    S.ultProv = {}; for (const g of ultIng) for (const it of g.ingreso_items || []) S.ultProv[it.producto_id] ??= g.proveedor_id;
     if (!S.pk.pid) S.pk.pid = activos()[0]?.id;
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
@@ -1357,12 +1359,14 @@ function pasos(actual, F) {
 const avisoExcesos = F => { const ex = excesosBodega(F); return ex.length ? `<div class="err"><b>No alcanza en bodega</b> para el ${fFecha(F)}: ${ex.map(x => `${h(S.P[x.pid]?.nombre)} (faltan ${x.falta})`).join(', ')}. Baje las cantidades o registre el ingreso a bodega antes de mandar a armar.</div>` : ''; };
 const porMandar = F => S.suc.filter(x => pedidoUnidades(F, x.id) > 0 && !listoDe(F, x.id) && !envioDe(x.id, F));
 const botonListo = F => { const n = excesosBodega(F).length ? 0 : porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
-const provsConBodega = F => S.provs.filter(v => provProds(v.id).some(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) || +S.dist.prov === v.id).sort((a, b) => a.nombre.localeCompare(b.nombre));
+// En distribución, un producto con varios proveedores sale solo en el que lo trajo de último
+const provDist = id => provProds(id).filter(p => { const u = S.ultProv?.[p.id]; return u == null || u === +id || !S.pp.some(x => x.proveedor_id === u && x.producto_id === p.id); });
+const provsConBodega = F => S.provs.filter(v => provDist(v.id).some(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) || +S.dist.prov === v.id).sort((a, b) => a.nombre.localeCompare(b.nombre));
 function dTiles(F) {
   const dprov = S.ppOk && S.dist.prov ? +S.dist.prov : null, cat = S.dist.cat;
   const hechas = tandasHechas(F);
   const tile = (act, v, on, nom, asig, tot, k) => { const hc = hechas.includes(String(k)); return `<button class="dtile${on ? ' on' : ''}${tot > 0 && asig >= tot ? ' lleno' : ''}${hc ? ' hecho' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${on}"><b>${hc || (tot > 0 && asig >= tot) ? '✓ ' : ''}${h(nom)}</b>${tot == null ? '<small>Se prepara</small>' : `<span class="cam-mini"><i style="width:${tot > 0 ? Math.min(100, asig / tot * 100) : 0}%"></i></span><small>${asig}/${tot}</small>`}</button>`; };
-  const provTot = v => { const ps = provProds(v).filter(p => !esCocina(p.id)); return [sum(ps.map(p => sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0)))), sum(ps.map(p => Math.max(0, camTotalDia(F, p.id) || 0)))]; };
+  const provTot = v => { const ps = provDist(v).filter(p => !esCocina(p.id)); return [sum(ps.map(p => sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0)))), sum(ps.map(p => Math.max(0, camTotalDia(F, p.id) || 0)))]; };
   return `<div class="dtiles">${S.ppOk ? provsConBodega(F).sort((a, b) => hechas.includes(String(a.id)) - hechas.includes(String(b.id))).map(v => tile('dprovT', v.id, dprov === v.id, v.nombre, ...provTot(v.id), v.id)).join('') : ''}${tile('dcat', 'coc', !dprov && cat === 'coc', 'Cocina', 0, null, 'coc')}</div>`;
 }
 function vPedido() {
@@ -1373,7 +1377,7 @@ function vPedido() {
   if (S.ppOk && !S.dist.prov && !S.dist.elegido) { const hc = tandasHechas(F); const pv = provsConBodega(F).find(v => !hc.includes(String(v.id))) || provsConBodega(F)[0]; if (pv) S.dist.prov = String(pv.id); }
   const rev = S.dist.vista === 'revisar'; const tk = cam ? tandaActual() : null; camT = tandaIds(tk);
   const dprov = S.ppOk && S.dist.prov ? +S.dist.prov : null;
-  const base = dprov ? provProds(dprov).filter(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) : activos();
+  const base = dprov ? provDist(dprov).filter(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) : activos();
   const prods = S.dist.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : dprov ? base : base.filter(p => cat === 'todas' || p.categoria_id === cat);
   const cats = [['coc', 'Cocina'], ...S.cats.filter(c => c.id !== 'coc').map(c => [c.id, c.nombre]), ['todas', 'Todo']];
   const bloq = s => pasado || (DIST_EDITABLE ? (!envioDe(s, F) && S.listaOk && !!listoDe(F, s)) : (!!envioDe(s, F) || (S.listaOk && !!listoDe(F, s))));
@@ -1516,7 +1520,7 @@ const tandaK = F => 'tandas:' + S.uid + ':' + F;
 const tandasHechas = F => { try { return JSON.parse(localStorage.getItem(tandaK(F)) || '[]'); } catch { return []; } };
 const tandaMarcar = (F, k) => { const a = tandasHechas(F).filter(x => x !== k); a.push(k); try { localStorage.setItem(tandaK(F), JSON.stringify(a)); } catch { } };
 const tandaActual = () => S.dist.buscar ? null : S.ppOk && S.dist.prov ? String(+S.dist.prov) : S.dist.cat === 'coc' ? 'coc' : null;
-const tandaIds = k => k == null ? null : new Set(k === 'coc' ? activos().filter(p => esCocina(p.id)).map(p => p.id) : provProds(k).map(p => p.id));
+const tandaIds = k => k == null ? null : new Set(k === 'coc' ? activos().filter(p => esCocina(p.id)).map(p => p.id) : provDist(k).map(p => p.id));
 const tandaNombre = k => k === 'coc' ? 'Cocina' : S.provs.find(v => v.id === +k)?.nombre || '';
 let camT = null;
 const camU = (F, s) => camT ? sum(Object.entries(S.pedidos[F]?.[s] || {}).filter(([pid]) => camT.has(+pid)).map(([, n]) => +n || 0)) : pedidoUnidades(F, s);
@@ -1622,7 +1626,7 @@ function cuerpoSucursal(F, prods, pasado, bloq, receta, inv) {
 function cuerpoRevisar(F, pasado) {
   const hc = tandasHechas(F).filter(k => k !== 'coc');
   const grupo = pid => { if (esCocina(+pid)) return 'Cocina'; const pv = S.pp.filter(x => x.producto_id === +pid).map(x => x.proveedor_id);
-    const id = pv.find(v => hc.includes(String(v))) ?? pv[0]; return id != null ? tandaNombre(id) || 'Otros' : 'Otros'; };
+    const id = S.ultProv?.[+pid] ?? pv.find(v => hc.includes(String(v))) ?? pv[0]; return id != null ? tandaNombre(id) || 'Otros' : 'Otros'; };
   const card = x => { const [st, stT] = estadoDist(F, x.id); const g = {};
     Object.entries(S.pedidos[F]?.[x.id] || {}).filter(([, n]) => +n > 0).forEach(([pid, n]) => (g[grupo(pid)] ||= []).push([S.P[pid]?.nombre || '?', +n]));
     const gs = Object.entries(g).sort((a, b) => a[0].localeCompare(b[0])).map(([nom, l]) => `<div class="rv-g"><div class="rv-gt">${h(nom)} <span class="muted">· ${sum(l.map(z => z[1]))} u</span></div>${l.sort((a, b) => a[0].localeCompare(b[0])).map(([n, c]) => `<div class="rv-l"><span>${h(n)}</span><b>${c}</b></div>`).join('')}</div>`).join('');
