@@ -1932,6 +1932,7 @@ function vProductos() {
   <section class="panel stack"><h2>Agregar producto</h2>
    <div class="row" style="align-items:flex-end;gap:14px">
     <div class="field" style="flex:2;min-width:200px"><label for="npn">Nombre</label><input id="npn" data-key="np.name" value="${h(S.np.name)}" placeholder="Ej. Jugo de naranja"></div>
+    ${S.ppOk ? `<div class="field" style="flex:1;min-width:160px"><label for="npv">Proveedor</label><select id="npv" data-key="np.prov"><option value="">—</option>${S.provs.map(v => `<option value="${v.id}"${+S.np.prov === v.id ? ' selected' : ''}>${h(v.nombre)}</option>`).join('')}</select></div>` : ''}
     <div class="field" style="flex:1;min-width:160px"><label for="npc">Categoría</label><select id="npc" data-key="np.cat">${S.cats.map(c => `<option value="${c.id}"${S.np.cat === c.id ? ' selected' : ''}>${h(c.nombre)}</option>`).join('')}</select></div>
     ${own ? `<div class="field" style="width:120px"><label for="npco">Costo ($)</label><input id="npco" data-key="np.cost" inputmode="decimal" value="${h(S.np.cost)}" placeholder="0.00"></div>` : ''}
     <div class="field" style="width:120px"><label for="npp">Por paquete</label><input id="npp" data-key="np.pack" inputmode="numeric" value="${h(S.np.pack)}" placeholder="${S.cats.find(c => c.id === S.np.cat)?.paquete_default || 10}"></div>
@@ -2755,7 +2756,7 @@ document.addEventListener('click', async ev => {
       case 'ppVer': S.ppVer = S.ppVer === +v ? null : +v; S.ppBuscar = ''; break;
       case 'ppAdd': { const [pv, pid] = v.split('|'); await ligarProd(pv, pid); break; }
       case 'ppQuitar': { const [pv, pid] = v.split('|'); const { error } = await sb.from('proveedor_productos').delete().eq('proveedor_id', +pv).eq('producto_id', +pid); if (error) { toast('No se pudo quitar: ' + h(errMsg(error))); return; } S.pp = S.pp.filter(x => !(x.proveedor_id === +pv && x.producto_id === +pid)); break; }
-      case 'ocNuevo': S.np = { ...S.np, name: S.oc.buscar || '', cat: S.oc.cat }; S.volver = 'compras'; S.view = 'productos'; render(); setTimeout(() => { $('npn')?.scrollIntoView({ block: 'center' }); $('npn')?.focus(); }, 50); return;
+      case 'ocNuevo': S.np = { ...S.np, name: S.oc.buscar || '', cat: S.oc.cat, prov: S.oc.sel || S.np.prov }; S.volver = 'compras'; S.view = 'productos'; render(); setTimeout(() => { $('npn')?.scrollIntoView({ block: 'center' }); $('npn')?.focus(); }, 50); return;
       case 'provIr': S.volver = 'compras'; S.view = 'proveedores'; render(); setTimeout(() => $('provnom')?.focus(), 50); return;
       case 'volver': { const to = S.volver || 'compras'; S.volver = null; S.view = to; window.scrollTo(0, 0); break; }
       case 'provCrear': { const nombre = ($('provnom')?.value || '').trim(); if (!nombre) { toast('Escriba el nombre del proveedor.'); return; }
@@ -2969,7 +2970,8 @@ document.addEventListener('click', async ev => {
         if (S.prods.some(p => norm(p.nombre) === norm(name))) { toast('Ya existe un producto con ese nombre.'); return; }
         const cost = parseFloat(N.cost); const id = await rpc('crear_producto', { p_nombre: name, p_categoria: N.cat, p_por_paquete: parseInt(N.pack) || S.cats.find(c => c.id === N.cat)?.paquete_default || 10, p_costo: isNaN(cost) ? null : cost });
         if (N.libre) { const { error } = await sb.from('productos').update({ libre: true }).eq('id', id); if (error) toast('Se agregó, pero falta correr el SQL 37 para marcarlo libre.'); }
-        S.np = { name: '', cat: N.cat, cost: '', pack: '' }; S.pf = N.cat; await cargarOficina();
+        if (N.prov && S.ppOk) await ligarProd(N.prov, id);
+        S.np = { name: '', cat: N.cat, cost: '', pack: '', prov: N.prov }; S.pf = N.cat; await cargarOficina();
         if (S.volver === 'compras') { S.volver = null; S.view = 'compras'; S.oc.buscar = name; S.oc.qty[id] = '1'; toast(h(name) + ' agregado al catálogo y al pedido. Ajuste la cantidad.'); render(); window.scrollTo(0, 0); return; }
         toast(h(name) + ' agregado al catálogo'); return; }
       case 'resetDemo': confirmar('Reiniciar la demo', 'Se borra toda la operación (envíos, cierres, visitas, ingresos) y se vuelve a simular 4 semanas. Los productos, costos y usuarios se conservan.', 'Reiniciar', async () => {
