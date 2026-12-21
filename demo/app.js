@@ -423,13 +423,32 @@ function vMermas() {
 }
 
 /* ---------- Inventario de sucursales: lo que el sistema calcula que tiene cada una. La dueña lo ajusta (inventario inicial o corrección) ---------- */
+// Orden de las hojas de inventario de la dueña (secciones y productos como en el papel)
+const HOJA = [
+  ['Bebidas', ['beb'], 'Agua|AMP|Delactomy|Dr Juice|Gatorade variedad|Néctar Petit|Kolashanpan|Mukki|Té Lipton variedad|Salutaris|Sodas variedad|Squiz|Yogurt Vitalité|Yogurt vaso griego|Yogurt líquido|Yogurt proteína|Griego granola|Be Light|Maqui|Electrolite'],
+  ['Bimbo', ['bim'], 'Bimbolete|Donitas Bimbo|Galleta Price|Galleta Florentina|Galletas multigrano|Galleta Oreo|Galletas Príncipe|Galletas Sponch|Galleta Quaker|Hojaldritas|Pingüinito|Pingüino minix|Roll de canela|Submarinos|Nature Valley|Nature proteína|Soft & Chewy|Panquecito|Alemana'],
+  ['Postres', ['pos'], 'Flan de queso|Cheesecake|Flautas / Delaware|Muffin Price|Tartaleta|Tres leches|Budín|Pan alfajor|Pan brownie|Pastel zanahoria|Pastel de chocolate|Pastel Oreo|Pie de temporada|Overnights'],
+  ['Varios', ['var'], 'Bananos|Sushi|Manzana|Antipasto|Ensalada'],
+  ['Boquitas y dulces', ['boq'], 'Tostadas plátano|Tostadas yuca|Tostadas papa|Tostada chicharra|Semillas mixtas|Kellogs|Takis|Papas chips|Popcorn|Pringles|Vaso de avena|Barra Hershey|Chocolate nuggets|Cocoa caliente|Welch|Sopa Laky|SBUX'],
+  ['Cocina', ['coc'], ''],
+  ['Pan y tortilla', ['mpp'], 'Tortilla de harina|English muffin|Pan de caja|Pan panini|Bagels|Croissant|Moyetes (pan chapata)|Pan de hamburguesa|Pan de hot dog|Harina para pancake|Torta yema|Pan francés|Pan con pollo|Pan de agua|Base de pizza'],
+  ['Lácteos, huevos y embutidos', ['mpl'], 'Jamón|Embutido|Queso Kraft|Queso mozzarella|Crema / queso porción|Yogurt kilo (parfait)|Quesillo|Huevos|Chicharrón|Frijoles Chula|Tortita de res|Tortita de pollo|Salchicha hot dog|Leche Dos Pinos|Carne molida|Dedos de queso'],
+  ['Mercado', ['mpm'], 'Plátanos|Sandía entera|Piña entera|Melón entero|Fruta de temporada (jícama)|Papaya|Aguacates|Gelatina / flan|Vaso gelatina / flan|Vaso de fruta|Vaso para parfait|Vaso chocolate / café|Vaso buster|Vaso bobba'],
+  ['Recetas porción', ['mpr'], 'Frijoles (porción)|Hashbrown|Tamal de pollo|Tamal de elote|Pasta con pollo|Chili beans|Picado de verduras|Pollo navideño|Chocolate caliente|Café de hervir|Harina de arroz|Harina de maíz|Arroz procesado'],
+  ['Desechables', ['mpd'], 'Plato #6|Plato #7|Plato #9|Topper 7x7|Bandeja pupusa|Servilleta|Tenedor|Cuchillo|Cuchara|Cucharita|Removedores|Pajillas|Bolsa 2 lbs|Bolsa 5 lbs|Bolsa 10 lbs|Bolsa @|Bolsa papel|Cajita de frutas|Sopero 12 oz|Papel film|Guantes|Vaso para fresco|Bolsa basura'],
+  ['Abarrotes y limpieza', ['mps'], 'Coditos|Detergente|Lejía|Lavaplatos|Margarina Dany|Consomé de pollo|Consomé de carne|Sal libra|Sal sobre|Azúcar|Azúcar sobre|Ketchup|Mostaza|Atún con vegetales|Salsa ranchera|Polipel|Miel maple|Salsa picante|Vinagre blanco|Vinagre de manzana|Leche|Leche polvo|Maicena|Esencias|Aceite|Manteca|Mayonesa|Crema 1/4|Harina todo uso'],
+];
+let HOJA_M; const hojaPos = () => HOJA_M ||= (() => { const m = {}; HOJA.forEach(([, , l], i) => l.split('|').filter(Boolean).forEach((n, j) => { m[norm(n)] ??= [i, j]; })); return m; })();
+// [sección, posición] de un producto: por nombre en la hoja; si no está, al final de la sección de su categoría
+const hojaDe = p => hojaPos()[norm(p.nombre)] || [(i => i < 0 ? HOJA.length : i)(HOJA.findIndex(x => x[1].includes(p.categoria_id))), 999];
+const hojaOrden = (a, b) => { const x = hojaDe(a), y = hojaDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
 function vInvSuc() {
   const I = S.inv; if (!I.suc) I.suc = S.suc[0]?.id;
   const ex = S.exist[I.suc] || {}; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
   const grupo = hayMP() ? (I.grupo || 'todo') : 'todo';
   const sinMP = I.suc === 'soho'; // la materia prima de Soho se lleva en Cascadas
   const prods = S.prods.filter(p => !esLibre(p)).filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => !sinMP || !esMP(p) || ex[p.id]).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
-    .sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre));
+    .sort(hojaOrden);
   const tot = Object.entries(ex).reduce((a, [pid, n]) => ({ u: a.u + Math.max(0, n), v: a.v + Math.max(0, n) * (S.costos[pid] || 0) }), { u: 0, v: 0 });
   const nCambios = Object.values(I.vals).filter(v => v !== '').length;
   const negativos = Object.values(ex).filter(n => n < 0).length;
@@ -447,8 +466,9 @@ function vInvSuc() {
     <input type="file" id="invfotocam" accept="image/*" capture="environment" hidden><input type="file" id="invfoto" accept="image/*" multiple hidden></div>
    ${sinMP && grupo === 'mp' && hayMP() ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b> (ahí está la cocina). Cárguela en Cascadas.</div>' : ''}
    <div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Sistema</th><th class="r">Contado</th><th class="r">Diferencia</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
-    ${prods.map(p => { const n = ex[p.id] || 0; const v = I.vals[p.id] ?? ''; const d = v === '' ? null : +v - n;
-      return `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td><td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td>${isOwner() ? `<td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${sinMP && grupo === 'mp' && !I.buscar ? 'Se carga en Cascadas.' : I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
+    ${prods.map((p, i) => { const n = ex[p.id] || 0; const v = I.vals[p.id] ?? ''; const d = v === '' ? null : +v - n;
+      const sec = hojaDe(p)[0], ant = i ? hojaDe(prods[i - 1])[0] : -1;
+      return (sec !== ant ? `<tr class="inv-sec"><td colspan="${isOwner() ? 5 : 4}">${h(HOJA[sec]?.[0] || 'Otros')}</td></tr>` : '') + `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td><td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td>${isOwner() ? `<td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${sinMP && grupo === 'mp' && !I.buscar ? 'Se carga en Cascadas.' : I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
    </tbody></table></div>
    <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field" style="flex:1;min-width:220px;max-width:460px"><label for="invmotivo">Motivo del ajuste</label><input id="invmotivo" data-key="inv.motivo" value="${h(I.motivo)}" placeholder="Ej. Inventario inicial con la dueña"></div>
     <button class="btn primary" id="invbtn" data-act="invGuardar" ${nCambios ? '' : 'disabled'}>${nCambios ? `Guardar ajuste (${nCambios} ${nCambios === 1 ? 'producto' : 'productos'})` : 'Anote lo contado para ajustar'}</button></div>
