@@ -3202,13 +3202,24 @@ document.addEventListener('keydown', ev => {
 });
 /* ---------- Aviso de versión nueva ---------- */
 const MI_VERSION = new URL(import.meta.url).searchParams.get('v');
-let avisoVersion = false;
+// Un solo aviso aunque se publiquen varios cambios seguidos: se avisa cuando la versión nueva
+// lleva 10 minutos sin cambiar, y el botón siempre lleva a la última.
+const VER_QUIETA = 10 * 60000;
+let verNueva = null, verDesde = 0, verUltima = null, verTimer = null;
 async function revisarVersion() {
-  if (avisoVersion || !MI_VERSION) return;
+  if (!MI_VERSION) return;
   try {
-    const html = await (await fetch('./index.html?nc=' + Date.now(), { cache: 'no-store' })).text();
-    const v = (html.match(/app\.js\?v=(\d+)/) || [])[1];
-    if (v && v !== MI_VERSION) { avisoVersion = true; const b = document.createElement('div'); b.className = 'nueva-version'; b.innerHTML = 'Hay una versión nueva de la app <button class="btn primary" id="btnactualizar">Actualizar</button>'; document.body.appendChild(b); document.getElementById('btnactualizar').onclick = () => location.replace(location.pathname + '?v=' + v); }
+    const r = await fetch('./index.html?nc=' + Date.now(), { cache: 'no-store' });
+    const v = ((await r.text()).match(/app\.js\?v=(\d+)/) || [])[1];
+    if (!v || v === MI_VERSION) return;
+    if (v !== verNueva) { verNueva = v; verDesde = Date.now(); }
+    // Si se publicó hace rato (fecha del archivo o el número de versión), no hace falta esperar
+    const pub = Math.max(Date.parse(r.headers.get('last-modified') || '') || 0, +v * 1000 < Date.now() ? +v * 1000 : 0);
+    const quieta = Date.now() - Math.min(verDesde, pub || verDesde) >= VER_QUIETA;
+    if (!quieta) { clearTimeout(verTimer); verTimer = setTimeout(revisarVersion, VER_QUIETA - (Date.now() - Math.min(verDesde, pub || verDesde)) + 2000); return; }
+    verUltima = v;
+    if (!document.getElementById('btnactualizar')) { const b = document.createElement('div'); b.className = 'nueva-version'; b.innerHTML = 'Hay una versión nueva de la app <button class="btn primary" id="btnactualizar">Actualizar</button>'; document.body.appendChild(b);
+      document.getElementById('btnactualizar').onclick = () => location.replace(location.pathname + '?v=' + verUltima); }
   } catch { }
 }
 setInterval(revisarVersion, 5 * 60000);

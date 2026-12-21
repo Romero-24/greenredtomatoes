@@ -43,7 +43,8 @@ self.addEventListener('fetch', ev => {
   }
   // Página y config: primero internet (para tener lo último); sin internet, lo guardado
   ev.respondWith((async () => {
-    try { const res = await fetch(req); ev.waitUntil(guardar(req, res.clone())); return res; }
+    // sin usar la copia vieja del navegador: así al actualizar siempre llega la última versión
+    try { const res = await (req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req, { cache: 'no-cache' })); ev.waitUntil(guardar(req, res.clone())); return res; }
     catch {
       return (await caches.match(req)) || (req.mode === 'navigate' ? (await caches.match('./index.html')) || (await caches.match('./')) : undefined) || Response.error();
     }
