@@ -1945,7 +1945,7 @@ function vProductos() {
   const own = isOwner(); const f = S.pf; const sin = own ? S.prods.filter(p => p.activo && S.costos[p.id] == null).length : 0;
   const list = S.prods.filter(p => (f === 'todos' || (f === 'sincosto' ? S.costos[p.id] == null : p.categoria_id === f)) && (!S.pbuscar || norm(p.nombre).includes(norm(S.pbuscar))));
   const catN = id => S.cats.find(c => c.id === id)?.nombre || id;
-  const rows = list.map(p => { const lg = S.costLog[p.id]; return `<tr class="${p.activo ? '' : 'off'}"><td>${prodCell(p, h(catN(p.categoria_id)))}</td>
+  const rows = list.map(p => { const lg = S.costLog[p.id]; return `<tr class="${p.activo ? '' : 'off'}"><td><div class="prod">${thumb(p)}<span class="prod-ed"><input class="prov-in" data-prod="${p.id}" data-field="nombre" value="${h(p.nombre)}" aria-label="Nombre del producto"><select data-prod="${p.id}" data-field="cat" aria-label="Categoría de ${h(p.nombre)}">${S.cats.map(c => `<option value="${c.id}"${c.id === p.categoria_id ? ' selected' : ''}>${h(c.nombre)}</option>`).join('')}</select></span></div></td>
    ${own ? `<td class="r"><span class="money-in">$<input data-prod="${p.id}" data-field="cost" inputmode="decimal" value="${S.costos[p.id] == null ? '' : dec4(S.costos[p.id])}" placeholder="Sin costo" aria-label="Costo de ${h(p.nombre)}"></span>${lg && lg.costo_anterior !== null ? `<br><span class="muted small">${h(lg.cambiado_por)} · ${fCuando(lg.cambiado_en)} · antes ${money(+lg.costo_anterior)}</span>` : ''}</td>` : ''}
    <td class="r"><input class="pack-in" data-prod="${p.id}" data-field="pack" inputmode="numeric" value="${p.por_paquete}" aria-label="Unidades por paquete"> <span class="muted small">u</span></td>
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
@@ -3272,6 +3272,11 @@ document.addEventListener('change', async ev => {
     try {
       if (ev.target.dataset.field === 'cost') { const val = parseFloat(ev.target.value); const nv = isNaN(val) ? null : Math.round(val * 10000) / 10000;
         if (nv !== S.costos[p.id]) { const antes = S.costos[p.id]; await rpc('cambiar_costo', { p_producto: p.id, p_costo: nv }); S.costos[p.id] = nv; S.costLog[p.id] = { cambiado_por: S.perfil.nombre, cambiado_en: new Date().toISOString(), costo_anterior: antes ?? null }; toast('Costo de ' + h(p.nombre) + ' actualizado'); } }
+      else if (ev.target.dataset.field === 'nombre') { const nombre = ev.target.value.trim().replace(/\s+/g, ' ');
+        if (!nombre || nombre === p.nombre) { ev.target.value = p.nombre; return; }
+        if (S.prods.some(x => x.id !== p.id && norm(x.nombre) === norm(nombre))) { toast('Ya hay un producto con ese nombre.'); ev.target.value = p.nombre; return; }
+        await q(sb.from('productos').update({ nombre }).eq('id', p.id)); p.nombre = nombre; toast('Nombre actualizado'); }
+      else if (ev.target.dataset.field === 'cat') { const c = ev.target.value; if (c && c !== p.categoria_id) { await q(sb.from('productos').update({ categoria_id: c }).eq('id', p.id)); p.categoria_id = c; toast('Categoría actualizada'); } }
       else { const n = parseInt(ev.target.value); if (n > 0 && n !== p.por_paquete) { await q(sb.from('productos').update({ por_paquete: n }).eq('id', p.id)); p.por_paquete = n; toast('Tamaño de paquete actualizado'); } }
     } catch (e) { toast('No se pudo guardar: ' + h(errMsg(e))); }
     render(); return; }

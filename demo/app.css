@@ -517,3 +517,4 @@ tr.oc-en td{background:var(--olive-soft)}
 .rv-l{display:flex;justify-content:space-between;font-size:14px;padding:1px 0}.rv-l b{font-variant-numeric:tabular-nums}
 .miasis .back{display:none}.miasis .asis{margin-top:8px}
 .inv-sec td{background:var(--surface-2,#f3f1ea);font-weight:600;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--olive);padding:6px 12px;position:sticky;top:38px;z-index:1}
+.prod-ed{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}.prod-ed select{height:30px;font-size:13px;max-width:260px;padding:2px 8px;color:var(--muted)}
