@@ -1313,9 +1313,9 @@ const R = (s, pid) => S.exist[s]?.[pid] ?? 0;
 const esCocina = pid => S.P[pid]?.categoria_id === 'coc';
 function libreBodega(pid, F, sinSuc) {
   let n = S.stock[pid]?.sueltas ?? 0;
-  for (const [f, porSuc] of Object.entries(S.pedidos)) { if (f < hoy()) continue;
+  for (const [f, porSuc] of Object.entries(S.pedidos)) { if (f < hoy() && f !== F) continue;
     for (const [su, it] of Object.entries(porSuc || {})) { if (f === F && su === sinSuc) continue; if (envioDe(su, f)) continue; n -= +it?.[pid] || 0; } }
-  for (const [f, ap] of Object.entries(S.apartado || {})) if (f >= hoy()) n -= +ap?.[pid] || 0;
+  for (const [f, ap] of Object.entries(S.apartado || {})) if (f >= hoy() || f === F) n -= +ap?.[pid] || 0;
   return n;
 }
 // Productos de una fecha cuyo total (sucursales sin armar) pasa lo que hay en bodega
@@ -1378,7 +1378,7 @@ function vPedido() {
     ${selFecha('dist.fecha', F)}
     <div class="row"><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
    </div>
-   ${F < hoy() ? '<div class="flash warn small">Es un día que ya pasó: solo para consultar.</div>' : ''}`;
+   ${F < hoy() ? `<div class="flash warn small">${DIST_EDITABLE ? 'Día pasado: queda registrado con esta fecha.' : 'Es un día que ya pasó: solo para consultar.'}</div>` : ''}`;
   const filtros = `<div id="dtiles">${dTiles(F)}</div><div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
    ${dprov && !prods.length ? '<div class="note small">No hay nada de este proveedor en bodega.</div>' : ''}`;
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
@@ -2817,7 +2817,7 @@ document.addEventListener('click', async ev => {
       case 'dMas': case 'dMenos': { const F = S.dist.fecha, pid = b.dataset.p ? +b.dataset.p : S.dist.prod; if (pid == null || (F < hoy() && !DIST_EDITABLE) || !puedeDistribuir()) return;
         if (DIST_EDITABLE ? (!envioDe(v, F) && S.listaOk && listoDe(F, v)) : (envioDe(v, F) || (S.listaOk && listoDe(F, v)))) return;
         const o = pedidoDe(F, v); const nv = (+o[pid] || 0) + (a === 'dMas' ? 1 : -1); if (nv < 0) return;
-        if (a === 'dMas' && !esCocina(pid) && F >= hoy() && nv > libreBodega(pid, F, v)) { sacudirCamion(v); toast('Ya no queda ' + h(S.P[pid]?.nombre) + ' libre en bodega.'); return; }
+        if (a === 'dMas' && !esCocina(pid) && (F >= hoy() || DIST_EDITABLE) && nv > libreBodega(pid, F, v)) { sacudirCamion(v); toast('Ya no queda ' + h(S.P[pid]?.nombre) + ' libre en bodega.'); return; }
         if (nv) o[pid] = nv; else delete o[pid];
         const inp = document.querySelector(`[data-ped="${v}|${pid}"]`); if (inp) inp.value = nv || '';
         refrescarTotalesPedido(v, pid); if (a === 'dMas') { cargaCamion(v); const c = b.closest('.paso-n'); if (c && camMover()) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 }); } guardarLuego(F, v, pid); return; }
