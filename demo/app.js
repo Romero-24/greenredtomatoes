@@ -1356,16 +1356,18 @@ const botonListo = F => { const n = excesosBodega(F).length ? 0 : porMandar(F).l
 const provsConBodega = F => S.provs.filter(v => provProds(v.id).some(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) || +S.dist.prov === v.id).sort((a, b) => a.nombre.localeCompare(b.nombre));
 function dTiles(F) {
   const dprov = S.ppOk && S.dist.prov ? +S.dist.prov : null, cat = S.dist.cat;
-  const tile = (act, v, on, nom, asig, tot) => `<button class="dtile${on ? ' on' : ''}${tot > 0 && asig >= tot ? ' lleno' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${on}"><b>${tot > 0 && asig >= tot ? '✓ ' : ''}${h(nom)}</b>${tot == null ? '<small>Se prepara</small>' : `<span class="cam-mini"><i style="width:${tot > 0 ? Math.min(100, asig / tot * 100) : 0}%"></i></span><small>${asig}/${tot}</small>`}</button>`;
+  const hechas = tandasHechas(F);
+  const tile = (act, v, on, nom, asig, tot, k) => { const hc = hechas.includes(String(k)); return `<button class="dtile${on ? ' on' : ''}${tot > 0 && asig >= tot ? ' lleno' : ''}${hc ? ' hecho' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${on}"><b>${hc || (tot > 0 && asig >= tot) ? '✓ ' : ''}${h(nom)}</b>${tot == null ? '<small>Se prepara</small>' : `<span class="cam-mini"><i style="width:${tot > 0 ? Math.min(100, asig / tot * 100) : 0}%"></i></span><small>${asig}/${tot}</small>`}</button>`; };
   const provTot = v => { const ps = provProds(v).filter(p => !esCocina(p.id)); return [sum(ps.map(p => sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[p.id] || 0)))), sum(ps.map(p => Math.max(0, camTotalDia(F, p.id) || 0)))]; };
-  return `<div class="dtiles">${S.ppOk ? provsConBodega(F).map(v => tile('dprovT', v.id, dprov === v.id, v.nombre, ...provTot(v.id))).join('') : ''}${tile('dcat', 'coc', !dprov && cat === 'coc', 'Cocina', 0, null)}</div>`;
+  return `<div class="dtiles">${S.ppOk ? provsConBodega(F).sort((a, b) => hechas.includes(String(a.id)) - hechas.includes(String(b.id))).map(v => tile('dprovT', v.id, dprov === v.id, v.nombre, ...provTot(v.id), v.id)).join('') : ''}${tile('dcat', 'coc', !dprov && cat === 'coc', 'Cocina', 0, null, 'coc')}</div>`;
 }
 function vPedido() {
   const F = S.dist.fecha; const cat = S.dist.cat; const pasado = (F < hoy() && !DIST_EDITABLE) || !puedeDistribuir();
   if (!S.pedCargados[F]) asegurarPedidos(F);
   if (!S.suc.some(x => x.id === S.dist.suc)) S.dist.suc = S.suc[0]?.id;
   const todas = S.dist.vista === 'todas', cam = S.dist.vista === 'camiones';
-  if (S.ppOk && !S.dist.prov && !S.dist.elegido) { const pv = provsConBodega(F)[0]; if (pv) S.dist.prov = String(pv.id); }
+  if (S.ppOk && !S.dist.prov && !S.dist.elegido) { const hc = tandasHechas(F); const pv = provsConBodega(F).find(v => !hc.includes(String(v.id))) || provsConBodega(F)[0]; if (pv) S.dist.prov = String(pv.id); }
+  const rev = S.dist.vista === 'revisar'; const tk = cam ? tandaActual() : null; camT = tandaIds(tk);
   const dprov = S.ppOk && S.dist.prov ? +S.dist.prov : null;
   const base = dprov ? provProds(dprov).filter(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) : activos();
   const prods = S.dist.buscar ? activos().filter(p => norm(p.nombre).includes(norm(S.dist.buscar))) : dprov ? base : base.filter(p => cat === 'todas' || p.categoria_id === cat);
@@ -1379,18 +1381,19 @@ function vPedido() {
     <div class="row"><button class="btn" data-act="hojaCocina">Imprimir lo que cocina debe preparar</button></div>
    </div>
    ${F < hoy() ? `<div class="flash warn small">${DIST_EDITABLE ? 'Día pasado: queda registrado con esta fecha.' : 'Es un día que ya pasó: solo para consultar.'}</div>` : ''}`;
-  const filtros = `<div id="dtiles">${dTiles(F)}</div><div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
+  const filtros = `<div id="dtiles">${dTiles(F)}</div><div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">${tk && !pasado ? (tandasHechas(F).includes(tk) ? `<span class="pill ok">✓ ${h(tandaNombre(tk))} listo</span>` : `<button class="btn primary" data-act="dTanda" data-v="${tk}">Listo con ${h(tandaNombre(tk))}</button>`) : ''}</div>
    ${dprov && !prods.length ? '<div class="note small">No hay nada de este proveedor en bodega.</div>' : ''}`;
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
     return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}</div>`;
-  const vistaSel = `<div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Cómo ver la distribución">${[['camiones', 'Camiones'], ['suc', 'Por sucursal'], ['todas', 'Todas juntas']].map(([k, l]) => `<button data-act="dvista" data-v="${k}" aria-pressed="${S.dist.vista === k}">${l}</button>`).join('')}</div>${cam && !pasado ? '<button class="btn" data-act="llenarBase">Llenar con el pedido base</button>' : ''}</div>`;
+  const vistaSel = `<div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Cómo ver la distribución">${[['camiones', 'Camiones'], ['suc', 'Por sucursal'], ['todas', 'Todas juntas'], ['revisar', 'Revisar y mandar']].map(([k, l]) => `<button data-act="dvista" data-v="${k}" aria-pressed="${S.dist.vista === k}">${l}</button>`).join('')}</div>${cam && !pasado ? '<button class="btn" data-act="llenarBase">Llenar con el pedido base</button>' : ''}</div>`;
   let cuerpo;
   if (cam) cuerpo = cuerpoCamiones(F, prods, pasado, bloq);
   else if (todas) cuerpo = cuerpoTodas(F, prods, pasado, bloq, receta);
+  else if (rev) cuerpo = cuerpoRevisar(F, pasado);
   else cuerpo = cuerpoSucursal(F, prods, pasado, bloq, receta, inv);
-  return pasos('distribucion', F) + `<section class="panel stack">${controles}${vistaSel}${S.dist.vista === 'suc' ? tabsSuc : ''}${filtros}${cuerpo}
+  return pasos('distribucion', F) + `<section class="panel stack">${controles}${vistaSel}${S.dist.vista === 'suc' ? tabsSuc : ''}${rev ? '' : filtros}${cuerpo}
    <div id="excesos">${pasado ? '' : avisoExcesos(F)}</div>
-   <div class="row" style="justify-content:space-between;align-items:center;gap:10px"><button class="btn" data-act="irArmar" data-v="${F}">Ver Armar envíos →</button>${pasado ? '' : `<div class="row" style="gap:10px;align-items:center">${DEMO ? '' : '<span class="muted small">Cuando termine todas las sucursales:</span>'}${botonListo(F)}</div>`}</div>
+   <div class="row" style="justify-content:space-between;align-items:center;gap:10px"><button class="btn" data-act="irArmar" data-v="${F}">Ver Armar envíos →</button>${pasado ? '' : rev ? `<div class="row" style="gap:10px;align-items:center">${botonListo(F)}</div>` : '<button class="btn primary" data-act="dvista" data-v="revisar">Revisar y mandar →</button>'}</div>
   </section>`;
 }
 
@@ -1504,9 +1507,18 @@ function refrescarTotalesPedido(s, pid) {
   const bt = $(`tjb-${pid}`); if (bt) bt.innerHTML = tjBodegaTxt(F, pid);
 }
 /* ---------- Distribución con camiones: un camión por sucursal que se llena producto por producto ---------- */
+// Tandas: el que distribuye reparte un proveedor a la vez y lo marca listo (se guarda en esta tablet)
+const tandaK = F => 'tandas:' + S.uid + ':' + F;
+const tandasHechas = F => { try { return JSON.parse(localStorage.getItem(tandaK(F)) || '[]'); } catch { return []; } };
+const tandaMarcar = (F, k) => { const a = tandasHechas(F).filter(x => x !== k); a.push(k); try { localStorage.setItem(tandaK(F), JSON.stringify(a)); } catch { } };
+const tandaActual = () => S.dist.buscar ? null : S.ppOk && S.dist.prov ? String(+S.dist.prov) : S.dist.cat === 'coc' ? 'coc' : null;
+const tandaIds = k => k == null ? null : new Set(k === 'coc' ? activos().filter(p => esCocina(p.id)).map(p => p.id) : provProds(k).map(p => p.id));
+const tandaNombre = k => k === 'coc' ? 'Cocina' : S.provs.find(v => v.id === +k)?.nombre || '';
+let camT = null;
+const camU = (F, s) => camT ? sum(Object.entries(S.pedidos[F]?.[s] || {}).filter(([pid]) => camT.has(+pid)).map(([, n]) => +n || 0)) : pedidoUnidades(F, s);
 const camMover = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
-const camMax = F => Math.max(1, ...S.suc.map(s => pedidoUnidades(F, s.id)));
-const camFrac = (F, s) => Math.min(1, pedidoUnidades(F, s) / (camMax(F) * 1.15));
+const camMax = F => Math.max(1, ...S.suc.map(s => camU(F, s.id)));
+const camFrac = (F, s) => Math.min(1, camU(F, s) / (camMax(F) * 1.15));
 const camNProd = (F, s) => Object.values(S.pedidos[F]?.[s] || {}).filter(n => +n > 0).length;
 const camProdTxt = (F, s) => { const n = camNProd(F, s); return n + (n === 1 ? " producto" : " productos"); };
 const camTotalDia = (F, pid) => esCocina(pid) ? null : libreBodega(pid, F) + sum(S.suc.filter(z => !envioDe(z.id, F)).map(z => S.pedidos[F]?.[z.id]?.[pid] || 0));
@@ -1525,12 +1537,13 @@ function camSVG(F, s) {
 }
 // Debajo del camión: cuánto lleva y de qué (los 2 productos con más unidades)
 function camLlevaTxt(F, s) {
-  const it = Object.entries(S.pedidos[F]?.[s] || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]);
-  if (!it.length) return DIST_EDITABLE && envioDe(s, F) ? '<div class="cam-l-t">Nada agregado · use + para sumar</div>' : '<div class="cam-l-t">Vacío</div>';
+  const it = Object.entries(S.pedidos[F]?.[s] || {}).filter(([pid, n]) => +n > 0 && (!camT || camT.has(+pid))).sort((a, b) => b[1] - a[1]);
+  const totT = camT && pedidoUnidades(F, s) > camU(F, s) ? ` · ${pedidoUnidades(F, s)} en total` : '';
+  if (!it.length) return DIST_EDITABLE && envioDe(s, F) ? '<div class="cam-l-t">Nada agregado · use + para sumar</div>' : `<div class="cam-l-t">Vacío${totT}</div>`;
   const fila = ([pid, n]) => `<div class="cam-l${+pid === S.dist.prod ? ' on' : ''}"><b>${n}</b> ${h(S.P[pid]?.nombre || '?')}</div>`;
   const act = it.find(([pid]) => +pid === S.dist.prod); const otros = it.filter(x => x !== act);
   const ver = (act ? [act] : []).concat(otros).slice(0, 3);
-  return `<div class="cam-l-t">${pedidoUnidades(F, s)} u · ${it.length} ${it.length === 1 ? 'producto' : 'productos'}</div>${ver.map(fila).join('')}${it.length > 3 ? `<div class="cam-l mas">y ${it.length - 3} más</div>` : ''}`;
+  return `<div class="cam-l-t">${camU(F, s)} u · ${it.length} ${it.length === 1 ? 'producto' : 'productos'}${totT}</div>${ver.map(fila).join('')}${it.length > 3 ? `<div class="cam-l mas">y ${it.length - 3} más</div>` : ''}`;
 }
 function camHead(F, s, pasado) {
   const [st, stT] = estadoDist(F, s); const u = pedidoUnidades(F, s);
@@ -1554,6 +1567,8 @@ function camAccion(F, s, pasado) {
   if (st === 'armado' || !pedidoUnidades(F, s)) return '';
   return `<button class="btn primary cam-btn" data-act="dMandar" data-v="${s}">Mandar a armar</button>`;
 }
+const camAccionV = (F, s, pasado) => S.dist.vista !== 'camiones' ? camAccion(F, s, pasado)
+  : estadoDist(F, s)[0] === 'listo' && !(S.borrOk && sum(Object.values(S.miBorr[F]?.[s] || {}))) ? camAccion(F, s, pasado) : '';
 function camPie(F, s, pid, b) {
   const v = S.pedidos[F]?.[s]?.[pid]; const r = R(s, pid);
   return pid == null ? '' : `<div class="cam-ctl"><button class="btn" data-act="dMenos" data-v="${s}" aria-label="Uno menos a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}>−</button><input class="ped-in" data-ped="${s}|${pid}" inputmode="numeric" value="${v ?? ''}" placeholder="0" aria-label="Enviar ${h(S.P[pid]?.nombre)} a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}><button class="btn" data-act="dMas" data-v="${s}" aria-label="Uno más a ${h(sucNombre(s))}" ${b ? 'disabled' : ''}>+</button></div>
@@ -1574,7 +1589,7 @@ function cuerpoCamiones(F, prods, pasado, bloq) {
      <div class="cam-h" id="camh-${s.id}">${camHead(F, s.id, pasado)}</div>
      <button class="cam-svg" data-act="dVerCam" data-v="${s.id}" aria-label="Ver lo que lleva ${h(s.nombre)}">${camSVG(F, s.id)}</button>
      <div class="cam-tot" id="camu-${s.id}">${camLlevaTxt(F, s.id)}</div>
-     ${camPie(F, s.id, pid, bloq(s.id))}<div id="cama-${s.id}">${camAccion(F, s.id, pasado)}</div></div>`).join('');
+     ${camPie(F, s.id, pid, bloq(s.id))}<div id="cama-${s.id}">${camAccionV(F, s.id, pasado)}</div></div>`).join('');
   const ver = S.dist.ver && S.suc.some(s => s.id === S.dist.ver) ? S.dist.ver : null;
   const det = ver ? (() => { const f = Object.entries(S.pedidos[F]?.[ver] || {}).filter(([, n]) => +n > 0).map(([id, n]) => [S.P[id]?.nombre || '?', n]).sort((a, b) => a[0].localeCompare(b[0]));
     return `<div class="cam-det"><b><span class="dot" style="background:${colorSuc(ver)}"></span>Camión de ${h(sucNombre(ver))}</b> · ${pedidoUnidades(F, ver)} unidades<div class="cam-det-l">${f.map(([n, c]) => `<div>${c} × ${h(n)}</div>`).join('') || '<div class="muted">Vacío</div>'}</div></div>`; })() : '';
@@ -1600,6 +1615,17 @@ function cuerpoSucursal(F, prods, pasado, bloq, receta, inv) {
      <div class="row" style="gap:10px;align-items:center;margin-top:8px"><span class="pill ${st === 'listo' || st === 'armado' ? 'ok' : st === 'borrador' ? 'warn' : 'neutral'}">${stT}</span>${e ? `<span class="muted small mono">${h(e.codigo)}</span><button class="btn" data-act="irEnvios" data-v="${F}">Ver en Envíos</button>` : ''}<div id="cama-${su}" style="min-width:170px">${camAccion(F, su, pasado)}</div></div></div></div>
    <div class="ps-grid">${cards || '<div class="muted">No hay productos en esta categoría.</div>'}</div>`;
 }
+function cuerpoRevisar(F, pasado) {
+  const hc = tandasHechas(F).filter(k => k !== 'coc');
+  const grupo = pid => { if (esCocina(+pid)) return 'Cocina'; const pv = S.pp.filter(x => x.producto_id === +pid).map(x => x.proveedor_id);
+    const id = pv.find(v => hc.includes(String(v))) ?? pv[0]; return id != null ? tandaNombre(id) || 'Otros' : 'Otros'; };
+  const card = x => { const [st, stT] = estadoDist(F, x.id); const g = {};
+    Object.entries(S.pedidos[F]?.[x.id] || {}).filter(([, n]) => +n > 0).forEach(([pid, n]) => (g[grupo(pid)] ||= []).push([S.P[pid]?.nombre || '?', +n]));
+    const gs = Object.entries(g).sort((a, b) => a[0].localeCompare(b[0])).map(([nom, l]) => `<div class="rv-g"><div class="rv-gt">${h(nom)} <span class="muted">· ${sum(l.map(z => z[1]))} u</span></div>${l.sort((a, b) => a[0].localeCompare(b[0])).map(([n, c]) => `<div class="rv-l"><span>${h(n)}</span><b>${c}</b></div>`).join('')}</div>`).join('');
+    return `<div class="rv-card ${st}"><div class="rv-h"><b><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}</b><span class="rv-u">${pedidoUnidades(F, x.id) || 0} u</span></div>
+     ${st === 'listo' || st === 'armado' ? `<span class="pill ok">${stT}</span>` : ''}${gs || '<div class="muted small">Vacío</div>'}<div id="cama-${x.id}">${camAccion(F, x.id, pasado)}</div></div>`; };
+  return `<div class="rv-grid">${S.suc.map(card).join('')}</div>`;
+}
 function tjBarra(F, pid) {
   const tot = camTotalDia(F, pid) ?? Math.max(1, sum(S.suc.map(x => S.pedidos[F]?.[x.id]?.[pid] || 0)));
   if (!(tot > 0)) return '';
@@ -1620,7 +1646,7 @@ function refrescarCamion(s, pid) {
     f.setAttribute('y', 44 - hh); f.setAttribute('height', hh);
     const c = $(`camc-${x.id}`); c.setAttribute('d', `M36 ${44 - hh / 2}H110M55 ${44 - hh}V44M80 ${44 - hh}V44`); c.setAttribute('opacity', hh > 8 ? 1 : 0); });
   const u = $(`camu-${s}`); if (u) u.innerHTML = camLlevaTxt(F, s);
-  const hd = $(`camh-${s}`); if (hd) hd.innerHTML = camHead(F, s, pasado); const ca = $(`cama-${s}`); if (ca) ca.innerHTML = camAccion(F, s, pasado);
+  const hd = $(`camh-${s}`); if (hd) hd.innerHTML = camHead(F, s, pasado); const ca = $(`cama-${s}`); if (ca) ca.innerHTML = camAccionV(F, s, pasado);
   const v = S.pedidos[F]?.[s]?.[pid]; const qq = $(`camq-${s}`); if (qq) qq.textContent = v ? ' · queda con ' + (R(s, pid) + v) : '';
   const it = $(`cpl-${pid}`); if (it && S.P[pid]) it.innerHTML = camItem(F, S.P[pid]);
   const lb = $('camlibre'); if (lb && !esCocina(pid)) lb.innerHTML = camLibreTxt(F, pid);
@@ -2862,6 +2888,11 @@ document.addEventListener('click', async ev => {
         (S.listos[F] ||= {})[v] = row; toast(h(sucNombre(v)) + ' quedó lista para armar.'); break; }
       case 'dsuc': S.dist.suc = v; S.dist.vista = 'suc'; break;
       case 'dvista': S.dist.vista = v; break;
+      case 'dTanda': { const F = S.dist.fecha; tandaMarcar(F, v); const hc = tandasHechas(F);
+        const sig = S.ppOk ? provsConBodega(F).find(x => !hc.includes(String(x.id))) : null;
+        toast('✓ ' + h(tandaNombre(v)) + ' listo');
+        if (sig) { S.dist.prov = String(sig.id); S.dist.elegido = true; S.dist.prod = null; S.dist.buscar = ''; } else S.dist.vista = 'revisar';
+        break; }
       case 'dListoTodas': { const F = S.dist.fecha;
         if (!S.listaOk) { toast('Falta correr el SQL 16 en Supabase.'); return; }
         const van = porMandar(F); if (!van.length) return;

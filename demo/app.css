@@ -506,3 +506,12 @@ tr.oc-en td{background:var(--olive-soft)}
 .dtile.on{background:var(--olive);border-color:var(--olive);color:#fff}.dtile.on small{color:#fff}
 .dtile.lleno:not(.on) b{color:var(--olive)}
 .dtile.on .cam-mini{background:rgba(255,255,255,.3)}.dtile.on .cam-mini i{background:#fff}
+.dtile.hecho:not(.on){opacity:.6}.dtile.hecho:not(.on) b{color:var(--olive)}
+.rv-grid{display:grid;align-items:start;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.rv-card{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--surface);display:flex;flex-direction:column;gap:8px}
+.rv-card.vacio{opacity:.6}
+.rv-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.rv-h .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.rv-u{font-variant-numeric:tabular-nums;font-weight:600}
+.rv-gt{font-size:13px;font-weight:600;border-bottom:1px solid var(--line);padding-bottom:3px;margin-bottom:3px}
+.rv-l{display:flex;justify-content:space-between;font-size:14px;padding:1px 0}.rv-l b{font-variant-numeric:tabular-nums}
