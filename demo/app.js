@@ -2332,7 +2332,9 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 
 function office() {
   const views = { miasis: vMiAsis, mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
-  const groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol]; if (!views[S.view]) S.view = groups[0][1][0][0];
+  let groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol];
+  // Ángel tiene permisos de dueña, pero también marca su entrada y salida
+  if (S.perfil.rol === 'duena' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = groups.map(([t, l]) => t === 'Personal' ? [t, [...l, ['miasis', 'Mi asistencia']]] : [t, l]); if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0, pagos: (S.gastos || []).filter(g => g.estado === 'pendiente').length };
   const label = groups.flatMap(g => g[1]).find(x => x[0] === S.view)?.[1] || ''; const grp = groups.find(g => g[1].some(x => x[0] === S.view))?.[0] || '';
