@@ -74,6 +74,7 @@ const ICON = {
   qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
 ICON.miasis = ICON.asistencia;
+ICON.recetas = NI('<path d="M6 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 8h7M8 12h7M8 16h4"/>');
 const NAV = {
   duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas'], ['pagos', 'Pagos']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas']]],
   ['Operación', [['distribucion', 'Distribución'], ['armado', 'Armar envíos'], ['envios', 'Envíos'], ['cierres', 'Cierres diarios'], ['mermas', 'Mermas'], ['supervision', 'Supervisión']]],
@@ -179,6 +180,7 @@ async function cargarCatalogo() {
 // Supabase devuelve máximo 1000 filas por consulta: pide por páginas hasta traer todo
 async function todasFilas(mk, n = 1000) { const out = []; for (let i = 0; ; i += n) { const { data, error } = await mk().range(i, i + n - 1); if (error) throw error; out.push(...(data || [])); if (!data || data.length < n) return out; } }
 async function cargarOficina() {
+  if (isOwner() && S.recOk == null) sb.from('recetas_venta').select('clave').limit(1).then(r => { S.recOk = !r.error; if (S.recOk && S.mode === 'office') render(); }, () => {});
   try {
     await cargarCatalogo();
     const desde = addDays(hoy(), -14);
@@ -2331,8 +2333,9 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { miasis: vMiAsis, mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { recetas: vRecetas, miasis: vMiAsis, mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   let groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol];
+  if (S.perfil.rol === 'duena' && S.recOk) groups = groups.map(([t, l]) => t === 'Administración' ? [t, l.flatMap(x => x[0] === 'productos' ? [x, ['recetas', 'Recetas']] : [x])] : [t, l]);
   // Ángel tiene permisos de dueña, pero también marca su entrada y salida
   if (S.perfil.rol === 'duena' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = groups.map(([t, l]) => t === 'Personal' ? [t, [...l, ['miasis', 'Mi asistencia']]] : [t, l]); if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
@@ -2378,7 +2381,7 @@ function tabletCambio(suc) {
 }
 const guardarCola = () => store.set('queue', [...(S.t.otras || []), ...S.t.queue]);
 async function cargarTablet() {
-  S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', null) || []; S.t.envios = store.get('envios', null) || []; S.t.ultimo = store.get('ultimo-' + S.t.suc, null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', null) || []; S.t.gastos = store.get('gastos', null) || []; S.t.gastosOk = store.get('gastosOk', false);
+  S.t.recOk ??= store.get('recOk', false); S.t.recetas ||= store.get('recetasV', {}); S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', null) || []; S.t.envios = store.get('envios', null) || []; S.t.ultimo = store.get('ultimo-' + S.t.suc, null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', null) || []; S.t.gastos = store.get('gastos', null) || []; S.t.gastosOk = store.get('gastosOk', false);
   render();
   try {
     const [prods, personal, envios, cierre] = await Promise.all([
@@ -2405,6 +2408,7 @@ async function cargarTablet() {
     if (!rel.error) { S.t.relevantes = (rel.data || []).map(r => r.producto_id); store.set('relevantes', S.t.relevantes); }
     const mr = await sb.from('mermas').select('id,producto_id,cantidad,motivo,estado,reportado_por,reportado_en,nota_revision').order('id', { ascending: false }).limit(15);
     if (!mr.error) { S.t.mermas = mr.data || []; store.set('mermas', S.t.mermas); }
+    const rv = await todasFilas(recetasQ).then(d => ({ d }), e => ({ e })); if (rv.d) { S.t.recetas = leeRecetas(rv.d); S.t.recOk = true; } else if (!esRed(rv.e)) S.t.recOk = false; store.set('recetasV', S.t.recetas || {}); store.set('recOk', !!S.t.recOk);
     S.t.online = true;
   } catch (e) { if (!esRed(e)) toast('Error al cargar: ' + h(errMsg(e))); S.cats = store.get('cats', S.cats); }
   if (!S.cats.length) S.cats = store.get('cats', []);
@@ -2422,7 +2426,7 @@ function tHome() {
   ${c ? `<div class="row"><button class="tbtn ghost" data-act="cdOtro">Cierre de otro día</button></div>` : ''}
   <button class="big asis-big mer-big" data-act="merIr"><span class="ico">${ICON.merma}</span><span class="mer-big-tx"><b>Reportar merma</b>${DEMO ? '' : '<span class="muted" style="font-size:16px">Producto vencido, dañado o regalado.</span>'}</span>${(S.t.mermas || []).some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${S.t.mermas.filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>
   ${S.t.gastosOk ? `<button class="big asis-big mer-big gas-big" data-act="gasIr"><span class="ico">${ICON.gasto}</span><span class="mer-big-tx"><b>Gasto de emergencia</b></span>${gastosTablet().some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${gastosTablet().filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>` : ''}
-  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'gas' ? 'Gasto de emergencia · ' + money(x.args.p_monto) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
+  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'ins' ? 'Ingredientes del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'gas' ? 'Gasto de emergencia · ' + money(x.args.p_monto) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)}${x.args.p_en ? ' · ' + fCuando(x.args.p_en) : ''}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
 }
 function tRecibir() {
   const viejo = e => e.paquetes?.length > 0;
@@ -2544,7 +2548,7 @@ const cdFechaCampo = cd => cd.correccion ? '' : `<div class="field"><label for="
 // Un cierre de otro día se guarda al final de ese día, para que cuadre con lo que entró y lo que se vendió
 const cdEn = F => F < hoy() ? new Date(F + 'T23:59:00-06:00').toISOString() : new Date().toISOString();
 function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], client: uuid(), paso: 1, buscar: '' }; }
-const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Lo vendido', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
+const pasosBar = cd => `<div class="pasos${S.t.recOk ? ' p4' : ''}">${['Cinta de la caja', 'Lo vendido', ...(S.t.recOk ? ['Ingredientes'] : []), 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
 function filaVenta(cd, p) {
   const n = vendido(cd, p.id); const auto = cd.auto?.[p.id];
   return `<div class="vt-row ${n ? 'on' : ''}" data-row="${p.id}">${thumb(p)}<div class="vt-nm"><b>${h(p.nombre)}${cd.recetas?.[p.id] ? ` · ${h(cd.recetas[p.id])}` : ''}</b>${auto !== undefined ? `<span class="vt-tag">Según la cinta: ${auto}</span>` : ''}</div>
@@ -2555,6 +2559,121 @@ function refrescarVenta(pid, desdeInput) {
   const cd = S.t.cd; const n = vendido(cd, pid); const row = document.querySelector(`.vt-row[data-row="${pid}"]`);
   if (row) { row.classList.toggle('on', n > 0); row.querySelector('[data-v$="|-1"]').disabled = !n; if (!desdeInput) row.querySelector('input').value = n || ''; }
   const s = $('vtsum'); if (s) s.textContent = resumenVenta(ordenCierre());
+}
+/* ---------- Ingredientes: qué lleva cada plato que se prepara en la sucursal ----------
+   Se usa en el cierre de la tablet, al corregir un cierre y en Recetas. Todo editable. */
+const clavePlato = t => norm(t).replace(/\s+/g, ' ').trim().slice(0, 120);
+const nDec = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return n > 0 ? n : 0; };
+const nTx = n => String(Math.round(n * 1e4) / 1e4);
+const plTot = (p, it) => it.tot != null ? nDec(it.tot) : Math.round((+p.n || 0) * nDec(it.por) * 100) / 100;
+const plLista = () => S.modal?.tipo === 'platos' ? S.modal.pl : S.mode === 'tablet' ? S.t.cd?.pl : S.rec?.pl;
+const plProds = () => (S.mode === 'tablet' ? S.t.prods : activos()).filter(p => !esLibre(p)).slice().sort((a, b) => esMP(b) - esMP(a) || a.nombre.localeCompare(b.nombre));
+const plNom = pid => (S.mode === 'tablet' ? tProd(+pid) : S.P[pid])?.nombre || 'Producto ' + pid;
+const plUsa = it => nDec(it.por) > 0 || nDec(it.tot) > 0;
+const plEstado = p => p.ignora ? 2 : p.items.some(plUsa) ? 1 : 0;
+const deReceta = r => ({ ignora: !!r?.ignora, items: (r?.items || []).map(i => ({ pid: i.pid, por: nTx(+i.por), tot: null })) });
+const leeRecetas = data => Object.fromEntries((data || []).map(r => [r.clave, { nombre: r.nombre, ignora: r.ignora, items: (r.recetas_venta_items || []).map(i => ({ pid: i.producto_id, por: i.cantidad })) }]));
+const recetasQ = () => sb.from('recetas_venta').select('clave,nombre,ignora,recetas_venta_items(producto_id,cantidad)').order('clave');
+function plResumen(pl) {
+  const t = {}; pl.filter(p => !p.ignora).forEach(p => p.items.forEach(it => { const n = plTot(p, it); if (n) t[it.pid] = (t[it.pid] || 0) + n; }));
+  return Object.entries(t).sort((a, b) => plNom(a[0]).localeCompare(plNom(b[0])));
+}
+const plResumenHTML = pl => { const r = plResumen(pl); return r.length ? `<b>Se descuenta</b> ${r.map(([pid, n]) => `<span class="pill neutral">${h(plNom(pid))} · ${nTx(n)}</span>`).join(' ')}` : ''; };
+function plCard(p, i, rec) {
+  const e = plEstado(p);
+  return `<div class="pl-c e${e}" data-plc="${i}" data-nom="${h(clavePlato(p.nombre))}"><div class="pl-h"><b>${h(p.nombre)}</b>${rec ? '' : `<label class="pl-n">Vendidos <input data-pl="n|${i}" inputmode="numeric" value="${p.n || ''}" placeholder="0" aria-label="Vendidos de ${h(p.nombre)}"></label>`}
+    <button class="linkbtn" data-act="plIgn" data-v="${i}">${p.ignora ? 'Sí lleva' : 'No descuenta'}</button>${p.manual && !rec ? `<button class="linkbtn" data-act="plQuitar" data-v="${i}">Quitar</button>` : ''}</div>
+   ${p.ignora ? '' : `${p.items.map((it, k) => `<div class="pl-i"><span>${h(plNom(it.pid))}</span><label>Por plato <input data-pl="por|${i}|${k}" inputmode="decimal" value="${h(it.por)}" placeholder="0" aria-label="${h(plNom(it.pid))} por plato"></label>${rec ? '' : `<label>Total <input data-pl="tot|${i}|${k}" inputmode="decimal" value="${nTx(plTot(p, it))}" aria-label="Total de ${h(plNom(it.pid))}"></label>`}<button class="carro-x" data-act="plMenos" data-v="${i}|${k}" aria-label="Quitar ${h(plNom(it.pid))}">×</button></div>`).join('')}
+   <input class="pl-add" data-pl="add|${i}" list="pl-prods" placeholder="+ Ingrediente…" autocomplete="off" aria-label="Agregar ingrediente a ${h(p.nombre)}">`}
+   ${rec ? `<div class="row" style="justify-content:flex-end"><button class="btn" data-act="recBorrar" data-v="${i}">Borrar</button><button class="btn primary" data-act="recGuardar" data-v="${i}" id="recg-${i}" ${p.cambio ? '' : 'disabled'}>Guardar</button></div>` : ''}</div>`;
+}
+function plHTML(pl, rec) {
+  const g = [[], [], []]; pl.forEach((p, i) => g[plEstado(p)].push(plCard(p, i, rec)));
+  const sec = (t, l, ab) => l.length ? `<details class="pl-g" ${ab ? 'open' : ''}><summary><b>${t}</b> <span class="muted small">${l.length}</span></summary><div class="pl-l">${l.join('')}</div></details>` : '';
+  return `<div class="pl" id="plbox"><div class="row" style="gap:10px"><input data-pl="buscar" placeholder="Buscar plato…" autocomplete="off" aria-label="Buscar plato" style="flex:1;min-width:180px"><input data-pl="nuevo" list="pl-platos" placeholder="+ Agregar plato…" autocomplete="off" aria-label="Agregar plato" style="flex:1;min-width:180px"></div>
+   ${rec ? '' : `<div class="pl-res" id="plres">${plResumenHTML(pl)}</div>`}
+   ${sec('Falta decir qué lleva', g[0], true)}${sec('Con ingredientes', g[1], true)}${sec('No descuentan', g[2], false)}
+   <datalist id="pl-prods">${plProds().map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist><datalist id="pl-platos">${Object.values((S.mode === 'tablet' ? S.t.recetas : S.recetasV) || {}).map(r => `<option value="${h(r.nombre)}">`).join('')}</datalist></div>`;
+}
+function plRender(foco) {
+  const abiertos = [...document.querySelectorAll('.pl-g')].map(d => [d.querySelector('b').textContent, d.open]); const m = document.querySelector('.modal'), my = m?.scrollTop || 0, y = scrollY;
+  if (S.modal?.tipo === 'platos') renderModal(); else render();
+  document.querySelectorAll('.pl-g').forEach(d => { const a = abiertos.find(x => x[0] === d.querySelector('b').textContent); if (a) d.open = a[1]; });
+  const m2 = document.querySelector('.modal'); if (m2) m2.scrollTop = my; window.scrollTo(0, y);
+  const el = foco && document.querySelector(foco); if (el) { el.closest('details')?.setAttribute('open', ''); el.scrollIntoView({ block: 'center' }); el.focus(); }
+}
+function plMarca(p, i) { p.cambio = true; const b = $('recg-' + i); if (b) b.disabled = false; }
+// Mientras se escribe: actualiza los totales sin redibujar
+function plEscribe(d, el) {
+  const pl = plLista(); const [c, i, k] = d.split('|');
+  if (c === 'buscar') { const n = clavePlato(el.value); document.querySelectorAll('.pl-c').forEach(x => { x.hidden = !!n && !x.dataset.nom.includes(n); }); if (n) document.querySelectorAll('.pl-g').forEach(x => { x.open = true; }); return; }
+  const p = pl?.[+i]; if (!p) return;
+  if (c === 'n') { el.value = el.value.replace(/\D/g, '').slice(0, 5); p.n = +el.value || 0; p.nMan = true; }
+  else if (c === 'por' || c === 'tot') { el.value = el.value.replace(/[^\d.,]/g, '').slice(0, 9); const it = p.items[+k]; if (!it) return; if (c === 'por') { it.por = el.value; it.tot = null; } else it.tot = el.value; plMarca(p, i); }
+  else return;
+  p.items.forEach((it, j) => { const t = document.querySelector(`[data-pl="tot|${i}|${j}"]`); if (t && t !== el) t.value = nTx(plTot(p, it)); });
+  const r = $('plres'); if (r) r.innerHTML = plResumenHTML(pl);
+}
+function plElige(d, el) {
+  const pl = plLista(); const [c, i] = d.split('|'); if (!pl || !el.value.trim()) return;
+  if (c === 'add') { const n = norm(el.value).trim(); const ps = plProds(); const par = ps.filter(x => norm(x.nombre).includes(n)); const x = ps.find(x => norm(x.nombre) === n) || (par.length === 1 ? par[0] : null); const p = pl[+i];
+    if (!x) { toast('Elija un ingrediente de la lista.'); return; }
+    let k = p.items.findIndex(it => it.pid === x.id); if (k < 0) { p.items.push({ pid: x.id, por: '', tot: null }); k = p.items.length - 1; plMarca(p, i); }
+    plRender(`[data-pl="por|${i}|${k}"]`); }
+  if (c === 'nuevo') { const nombre = el.value.trim().replace(/\s+/g, ' '); const clave = clavePlato(nombre); let j = pl.findIndex(p => p.clave === clave);
+    if (j < 0) { const r = ((S.mode === 'tablet' ? S.t.recetas : S.recetasV) || {})[clave]; pl.push({ clave, nombre: r?.nombre || nombre, n: 0, manual: true, ...deReceta(r) }); j = pl.length - 1; }
+    plRender(S.rec && S.mode === 'office' && !S.modal ? `[data-pl="add|${j}"]` : `[data-pl="n|${j}"]`); }
+}
+const plEnviar = pl => pl.filter(p => p.clave).map(p => ({ clave: p.clave, nombre: p.nombre, cantidad: +p.n || 0, ignora: !!p.ignora, items: p.ignora ? [] : p.items.filter(plUsa).map(it => ({ producto_id: +it.pid, por: nDec(it.por), total: plTot(p, it) })) }));
+// Tablet: los platos salen de lo que la cinta trae y no es un producto del inventario
+function platosSync(cd) {
+  if (!S.t.recOk) return; cd.pl ||= []; const cta = {};
+  for (const x of cd.lectura?.items || []) { if (cintaProd(x.producto_id)) continue; const k = clavePlato(x.texto); if (!k) continue; (cta[k] ||= { nombre: x.texto, n: 0 }).n += +x.cantidad || 0; }
+  cd.pl = cd.pl.filter(p => p.manual || cta[p.clave]);
+  for (const [clave, x] of Object.entries(cta)) { const p = cd.pl.find(p => p.clave === clave); if (p) { if (!p.nMan && !p.manual) p.n = x.n; } else cd.pl.push({ clave, nombre: x.nombre, n: x.n, ...deReceta(S.t.recetas?.[clave]) }); }
+}
+const pasoFin = () => S.t.recOk ? 4 : 3;
+function recordarRecetas(pl) { for (const p of plEnviar(pl)) if (p.ignora || p.items.some(i => i.por > 0)) (S.t.recetas ||= {})[p.clave] = { nombre: p.nombre, ignora: p.ignora, items: p.items.filter(i => i.por > 0).map(i => ({ pid: i.producto_id, por: i.por })) }; store.set('recetasV', S.t.recetas); }
+async function enviarInsumos(cd, m) {
+  if (!S.t.recOk || (!cd.pl?.length && !cd.correccion)) return;
+  const item = { tipo: 'ins', rpc: 'guardar_insumos_cierre', args: { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_platos: plEnviar(cd.pl || []) } };
+  recordarRecetas(cd.pl || []);
+  const ya = S.t.queue.find(x => x.tipo === 'ins' && x.args.p_client === cd.client); if (ya) { ya.args = item.args; guardarCola(); return; }
+  if (S.t.queue.some(x => x.args.p_client === cd.client)) { encolar(item); return; }
+  try { await ejecutar(item); } catch (e) { if (!esRed(e)) { item.error = errMsg(e); toast('El cierre se guardó, pero los ingredientes no: ' + h(errMsg(e))); } else S.t.online = false; encolar(item); }
+}
+/* Oficina: corregir los ingredientes de un cierre */
+async function insumosDe(id) {
+  const [a, b] = await Promise.all([sb.from('cierre_platos').select('*').eq('cierre_id', id), sb.from('cierre_insumos').select('*').eq('cierre_id', id)]);
+  return a.error || b.error ? null : { platos: a.data, insumos: b.data };
+}
+function insumosHTML(c, I) {
+  if (!I) return ''; const t = {}; I.insumos.forEach(x => { const k = x.producto_id + '|' + x.sucursal_id; t[k] = (t[k] || 0) + +x.cantidad; }); const falta = I.platos.filter(p => !p.ignora && !I.insumos.some(x => x.clave === p.clave)).length;
+  return `<div class="stack" style="gap:8px"><b>Ingredientes usados</b>${Object.keys(t).length ? `<div class="pl-res">${Object.entries(t).map(([k, n]) => { const [pid, su] = k.split('|'); return `<span class="pill neutral">${h(plNom(pid))} · ${nTx(n)}${su !== c.sucursal_id ? ' · de ' + h(sucNombre(su)) : ''}</span>`; }).join(' ')}</div>` : ''}
+   ${falta ? `<span class="small neg">${falta} ${falta === 1 ? 'plato' : 'platos'} sin ingredientes</span>` : ''}${isOwner() ? `<div><button class="btn" data-act="insAbrir" data-v="${c.id}">Corregir ingredientes</button></div>` : ''}</div>`;
+}
+async function abrirInsumos(id) {
+  const [c, I, r] = await Promise.all([q(sb.from('cierres').select('id,sucursal_id,fecha,cinta_lectura').eq('id', +id).single()), insumosDe(+id), recetasQ()]);
+  if (!I) { toast('Falta correr el SQL 40 en Supabase.'); return; } S.recetasV = leeRecetas(r.data);
+  const pl = I.platos.map(p => ({ clave: p.clave, nombre: p.nombre, n: +p.cantidad, ignora: p.ignora, manual: true, items: I.insumos.filter(x => x.clave === p.clave).map(x => ({ pid: x.producto_id, por: +p.cantidad > 0 ? nTx(+x.cantidad / +p.cantidad) : '', tot: Math.abs(+p.cantidad * Math.round(+x.cantidad / (+p.cantidad || 1) * 1e4) / 1e4 - +x.cantidad) < 0.005 && +p.cantidad > 0 ? null : String(+x.cantidad) })) }));
+  // Cierre hecho antes de este cambio: los platos se toman de la cinta que se leyó
+  if (!pl.length) for (const x of c.cinta_lectura?.items || []) { if (x.producto_id != null) continue; const k = clavePlato(x.texto); if (!k) continue; const p = pl.find(p => p.clave === k); if (p) p.n += +x.cantidad || 0; else pl.push({ clave: k, nombre: x.texto, n: +x.cantidad || 0, manual: true, ...deReceta(S.recetasV[k]) }); }
+  S.modal = { tipo: 'platos', c, pl, err: '', busy: false }; renderModal();
+}
+function htmlPlatos(m) {
+  return `<div class="overlay"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Ingredientes del cierre"><div class="row" style="justify-content:space-between"><h2>Ingredientes · ${h(sucNombre(m.c.sucursal_id))} · ${fFecha(m.c.fecha)}</h2><button class="btn" data-act="mCancel">Cancelar</button></div>
+   ${plHTML(m.pl)}${m.err ? `<div class="err">${h(m.err)}</div>` : ''}<div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="insGuardar" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : 'Guardar'}</button></div></div></div>`;
+}
+/* Oficina: todas las recetas */
+async function cargarRecetas() {
+  const R = S.rec = { cargando: true, pl: [], err: '' };
+  try { S.recetasV = leeRecetas((await todasFilas(recetasQ))); R.pl = Object.entries(S.recetasV).map(([clave, r]) => ({ clave, nombre: r.nombre, n: 0, ...deReceta(r) })); }
+  catch (e) { R.err = errMsg(e); }
+  R.cargando = false; if (S.rec === R && S.view === 'recetas') render();
+}
+function vRecetas() {
+  if (!S.rec) setTimeout(() => { if (!S.rec) cargarRecetas(); }, 0); const R = S.rec;
+  return head('Administración', 'Recetas', '') + (!R || R.cargando ? CARGA('Cargando…', true) : R.err ? `<div class="err">${h(R.err)}</div>` : `<section class="panel">${plHTML(R.pl, true)}</section>`);
 }
 function tCierre() {
   const cd = S.t.cd; const prods = ordenCierre();
@@ -2578,8 +2697,10 @@ function tCierre() {
      ${!prods.length ? (DEMO ? '' : '<div class="note" style="font-size:15px">Todavía no hay productos en esta sucursal: aparecen cuando recibe su primer envío. Si vendió algo, agréguelo abajo.</div>') : ''}
      ${grupos.map(g => `<section class="vt-grupo"><span class="eyebrow">${h(g.c.nombre)}</span><div class="vt-lista">${g.ps.map(p => filaVenta(cd, p)).join('')}</div></section>`).join('') || (cd.buscar ? '<div class="note">No hay productos con ese nombre.</div>' : '')}
      ${agregar}
-     <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="1">← Cinta</button><button class="tbtn primary" data-act="cdPaso" data-v="3" style="margin-left:auto">Revisar y firmar →</button></div>`;
+     <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="1">← Cinta</button><button class="tbtn primary" data-act="cdPaso" data-v="3" style="margin-left:auto">${S.t.recOk ? 'Ingredientes' : 'Revisar y firmar'} →</button></div>`;
   }
+  if (cd.paso === 3 && S.t.recOk) return top + plHTML(cd.pl || []) + `
+   <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="2">← Lo vendido</button><button class="tbtn primary" data-act="cdPaso" data-v="4" style="margin-left:auto">Revisar y firmar →</button></div>`;
 
   // paso 3: revisar y firmar
   const filas = prods.filter(p => vendido(cd, p.id) > 0); const unidades = sum(filas.map(p => vendido(cd, p.id)));
@@ -2592,7 +2713,8 @@ function tCierre() {
    ${!cd.cinta ? `<div class="flash warn">No anotó el total de la cinta. <button class="linkbtn" data-act="cdPaso" data-v="1">Agregarlo</button></div>` : ''}
    ${!filas.length ? `<div class="flash warn">No anotó ventas.${DEMO ? '' : ' Si de verdad no vendió nada hoy, puede cerrar así.'}</div>` : ''}
    ${filas.length ? `<div class="vt-lista vt-rev"><div class="vt-rev-h"><b>Lo que va a enviar</b><span class="muted small">Toque un producto para cambiarlo</span></div>${filas.map(p => `<button class="vt-li" data-act="cdIr" data-v="${p.id}"><span>${h(p.nombre)}</span><b>${vendido(cd, p.id)}</b></button>`).join('')}</div>` : ''}
-   <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="2">← Lo vendido</button><button class="tbtn primary" data-act="approveCd" style="margin-left:auto" ${pagosFalta(cd) ? 'disabled' : ''}>${cd.correccion ? 'Guardar con mi PIN' : 'Cerrar el día con mi PIN'}</button></div>`;
+   ${S.t.recOk && cd.pl?.length ? `<div class="pl-res">${plResumenHTML(cd.pl)}</div>${cd.pl.some(p => plEstado(p) === 0) ? `<div class="flash warn">${cd.pl.filter(p => plEstado(p) === 0).length} sin ingredientes: no se descuentan. <button class="linkbtn" data-act="cdPaso" data-v="3">Revisar</button></div>` : ''}` : ''}
+   <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="${pasoFin() - 1}">← ${S.t.recOk ? 'Ingredientes' : 'Lo vendido'}</button><button class="tbtn primary" data-act="approveCd" style="margin-left:auto" ${pagosFalta(cd) ? 'disabled' : ''}>${cd.correccion ? 'Guardar con mi PIN' : 'Cerrar el día con mi PIN'}</button></div>`;
 }
 function tHecho() {
   const o = S.t.hechoF; if (o) return `<div class="hecho"><div class="check">✓</div><h1>Cierre del ${fFecha(o.fecha)} guardado</h1><p class="muted" style="font-size:18px;margin:0">${S.t.queue.some(x => x.tipo === 'cd') ? 'Se enviará cuando vuelva el internet.' : 'Firmó ' + h(o.firma) + '.'}</p><div class="row" style="justify-content:center"><button class="tbtn primary" data-act="tview" data-v="home">Volver al inicio</button></div></div>`;
@@ -2777,6 +2899,7 @@ async function verCierre(id) {
   if (!c || !('cinta_lectura' in c)) { try { c = await q(sb.from('cierres').select('*').eq('id', +id).single()); } catch (e) { toast('No se pudo abrir el cierre: ' + h(errMsg(e))); return; } }
   let corrs = []; try { corrs = await q(sb.from('correcciones').select('por,en,motivo').eq('cierre_id', c.id).order('en')); } catch { }
   let det = null; try { det = await q(sb.rpc('detalle_cierre', { p_cierre: c.id })); } catch { }
+  const I = await insumosDe(c.id).catch(() => null);
   const L = c.cinta_lectura || null; const fotos = L?.fotos || (c.foto_cinta ? [c.foto_cinta] : []);
   const body = () => `<p class="muted" style="margin:0">${h(sucNombre(c.sucursal_id))} · ${fFecha(c.fecha)} · firmó ${h(c.firmado_por)} a las ${fHora(c.cerrado_en)}</p>
    <div class="row" style="gap:18px"><span>Total registrado: <b>$${(+c.cinta_total || 0).toFixed(2)}</b></span>${L?.total != null && Math.abs(+L.total - +c.cinta_total) > 0.009 ? `<span class="neg">La cinta leída dice $${(+L.total).toFixed(2)}</span>` : ''}</div>
@@ -2786,6 +2909,7 @@ async function verCierre(id) {
    ${L?.items?.length ? `<div class="small muted">${L.items.filter(i => i.producto_id != null).length} productos de inventario y ${L.items.filter(i => i.producto_id == null).length} artículos del menú leídos de la cinta.</div>` : ''}
    ${corrs.length ? `<div class="flash warn small">Corregido: ${corrs.map(x => h(x.por) + ' · ' + fCuando(x.en) + (x.motivo ? ' · ' + h(x.motivo) : '')).join('<br>')}</div>` : ''}
    ${isOwner() ? `<div><button class="btn primary" data-act="ccAbrir" data-v="${c.id}">Corregir este cierre</button></div>` : ''}
+   ${insumosHTML(c, I)}
    ${det ? detalleCierreHTML(det) : '<div class="note small">Para ver el detalle por producto, corra el SQL 11 en Supabase.</div>'}
    ${fotos.length ? `<div class="thumbs big" id="cfotos">${fotos.map(() => '<div class="th"><span class="muted small">Cargando foto…</span></div>').join('')}</div>` : '<div class="note">Este cierre se registró sin foto de la cinta.</div>'}`;
   S.modal = { tipo: 'info', titulo: 'Cierre del día', html: body(), det }; renderModal();
@@ -2816,6 +2940,7 @@ function htmlCorregir(m) {
 function renderModal() {
   const m = S.modal; const el = $('modal'); if (!m) { el.innerHTML = ''; return; }
   if (m.tipo === 'corregir') { el.innerHTML = htmlCorregir(m); return; }
+  if (m.tipo === 'platos') { el.innerHTML = htmlPlatos(m); return; }
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
   if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
@@ -2902,7 +3027,7 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'view': if (v === 'recetas') S.rec = null; S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'listaPoner': listaPoner(); return;
@@ -3249,7 +3374,7 @@ document.addEventListener('click', async ev => {
       case 'empPin': { const p = S.personal.find(x => x.id === +v); confirmar('Nuevo PIN para ' + p.nombre, 'El PIN anterior deja de funcionar para firmar recepciones y cierres.', 'Generar PIN', async () => {
           const c = await q(sb.rpc('regenerar_pin', { p_id: +v })); setTimeout(() => mostrarCredenciales('Nuevo PIN', p.nombre, null, c), 0); }); return; }
       case 'empActivo': { const p = S.personal.find(x => x.id === +v); await q(sb.from('personal_sucursal').update({ activo: !p.activo }).eq('id', p.id)); toast(p.activo ? h(p.nombre) + ' dado de baja: ya no puede marcar ni firmar.' : h(p.nombre) + ' reactivado.'); await cargarOficina(); return; }
-      case 'cdPaso': S.t.cd.paso = +v; S.t.cd.buscar = ''; window.scrollTo(0, 0); break;
+      case 'cdPaso': platosSync(S.t.cd); S.t.cd.paso = +v; S.t.cd.buscar = ''; window.scrollTo(0, 0); break;
       case 'gasIr': S.t.gas = nuevoGasto(); S.t.view = 'gasto'; window.scrollTo(0, 0); break;
       case 'gasEnviar': gasEnviar(); return;
       case 'gasFotoDel': S.t.gas.monto = $('gasmonto')?.value ?? S.t.gas.monto; S.t.gas.concepto = $('gascon')?.value ?? S.t.gas.concepto; S.t.gas.foto = null; break;
@@ -3291,16 +3416,25 @@ document.addEventListener('click', async ev => {
         confirmar('Ajustar inventario de ' + h(sucNombre(I.suc)), `Se fija lo contado en ${conteos.length} producto(s). Desde ahora el sistema calcula a partir de estos números. Queda en la bitácora con su nombre.`, 'Guardar ajuste', async () => {
           await rpc('ajustar_inventario', { p_sucursal: I.suc, p_conteos: conteos, p_motivo: I.motivo }); I.vals = {}; I.motivo = ''; await cargarOficina(); toast('Inventario ajustado.'); }); return; }
       case 'vtMas': { const [pid, d] = v.split('|'); const cd = S.t.cd; const n = Math.max(0, vendido(cd, pid) + +d); cd.vend[pid] = n ? String(n) : ''; refrescarVenta(pid); return; }
+      case 'plIgn': { const p = plLista()[+v]; p.ignora = !p.ignora; p.cambio = true; plRender(); return; }
+      case 'plQuitar': plLista().splice(+v, 1); plRender(); return;
+      case 'plMenos': { const [i, k] = v.split('|'); const p = plLista()[+i]; p.items.splice(+k, 1); p.cambio = true; plRender(); return; }
+      case 'insAbrir': await abrirInsumos(v); return;
+      case 'insGuardar': { const m = S.modal; if (m.busy) return; m.busy = true; m.err = ''; plRender();
+        try { await rpc('corregir_insumos_cierre', { p_cierre: m.c.id, p_platos: plEnviar(m.pl) }); S.modal = null; renderModal(); toast('Ingredientes corregidos.'); S.sem.rows = null; await cargarOficina(); }
+        catch (e) { m.busy = false; m.err = errMsg(e); if (S.modal === m) plRender(); } return; }
+      case 'recGuardar': { const p = S.rec.pl[+v]; const x = plEnviar([p])[0]; await rpc('guardar_receta_venta', { p_clave: x.clave, p_nombre: x.nombre, p_ignora: x.ignora, p_items: x.items }); p.cambio = false; toast('Receta guardada: ' + h(p.nombre)); plRender(); return; }
+      case 'recBorrar': { const p = S.rec.pl[+v]; confirmar('Borrar receta', `Se borra la receta de <b>${h(p.nombre)}</b>. Los cierres ya hechos no cambian.`, 'Borrar', async () => { await rpc('borrar_receta_venta', { p_clave: p.clave }); S.rec.pl = S.rec.pl.filter(y => y !== p); toast('Receta borrada.'); }, true); return; }
       case 'cdFechaCinta': { const cd = S.t.cd; cd.fecha = cd.lectura.fecha === hoy() ? null : cd.lectura.fecha; break; }
       case 'cdOtro': S.t.cd = { ...nuevoCd(), fecha: addDays(hoy(), -1) }; S.t.view = 'cierre'; window.scrollTo(0, 0); break;
       case 'cdIr': { const cd = S.t.cd; cd.paso = 2; cd.buscar = tProd(+v).nombre; window.scrollTo(0, 0); break; }
       case 'cdCorregir': { const u = S.t.ultimo; if (!puedeCorregir()) { toast('Pasaron más de 15 minutos. Pida a oficina central que lo corrija.'); return; }
-        S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, pef: u.pef || '', pta: u.pta || '', pcob: (u.pcob || []).map(x => ({ ...x })), client: u.client, paso: 3, correccion: true }; S.t.view = 'cierre'; break; }
+        S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, pef: u.pef || '', pta: u.pta || '', pcob: (u.pcob || []).map(x => ({ ...x })), client: u.client, pl: (u.pl || []).map(p => ({ ...p, items: p.items.map(i => ({ ...i })) })), paso: pasoFin(), correccion: true }; S.t.view = 'cierre'; break; }
       case 'cdConfirm': S.t.cd.confirm = true; break;
       case 'cdBack': S.t.cd.confirm = false; break;
       case 'approveCd': { const cd = S.t.cd;
         const items = () => [...new Set([...ordenCierre().map(p => p.id), ...Object.keys(cd.vend).map(Number)])].map(pid => ({ producto_id: pid, vendidos: vendido(cd, pid) }));
-        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pcob: (cd.pcob || []).map(x => ({ ...x })) }; store.set('ultimo-' + S.t.suc, S.t.ultimo); };
+        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pcob: (cd.pcob || []).map(x => ({ ...x })), pl: (cd.pl || []).map(p => ({ ...p, manual: true })) }; store.set('ultimo-' + S.t.suc, S.t.ultimo); };
         if (cd.correccion) {
           pedirFirma('Guardar corrección', async m => {
             const enCola = S.t.queue.find(x => x.tipo === 'cd' && x.args.p_client === cd.client);
@@ -3310,6 +3444,7 @@ document.addEventListener('click', async ev => {
               try { await rpcConPagos('corregir_cierre', { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_pagos: pagosCd(cd) }); toast('Corrección guardada. Oficina central ya la ve.'); }
               catch (err) { if (!esRed(err)) throw err; delete item.args.p_en; encolar(item); S.t.online = false; toast('Sin internet: la corrección se enviará sola.'); }
             }
+            await enviarInsumos(cd, m);
             guardarUltimo(S.t.ultimo?.firmado_por || m.user, S.t.ultimo?.cerrado_en || new Date().toISOString()); S.t.hechoF = null; S.t.cd = null; S.t.view = 'hecho';
           }); return;
         }
@@ -3321,6 +3456,7 @@ document.addEventListener('click', async ev => {
           if (cd.fotos?.length) { item.args.p_foto = cd.fotos[0]; item.args.p_lectura = { ...(cd.lectura || {}), fotos: cd.fotos }; }
           try { await ejecutar(item); if (F === hoy()) S.t.cerrado = item.local; }
           catch (err) { if (/cierres_sucursal_id_fecha|duplicate key/i.test(errMsg(err))) throw new Error('Ya hay un cierre de esta sucursal del ' + fFecha(F) + '. Se corrige desde oficina, en Cierres diarios.'); if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: el cierre quedó guardado en la tablet y se enviará solo.'); }
+          await enviarInsumos(cd, m);
           if (F === hoy()) guardarUltimo(m.user, item.local.cerrado_en); S.t.hechoF = F === hoy() ? null : { fecha: F, firma: m.user }; S.t.cd = null; S.t.view = 'hecho';
         }); return; }
     }
@@ -3344,6 +3480,7 @@ function despues(k) {
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
+  if (ev.target.dataset?.pl) { plEscribe(ev.target.dataset.pl, ev.target); return; }
   if (/^(q|rec)\|/.test(ev.target.dataset?.coc || '') && S.modal?.tipo === 'cocina') { cocCambio(ev.target.dataset.coc, ev.target); return; }
   if (ev.target.dataset?.precio) { const [k, pid] = ev.target.dataset.precio.split('|'); const v = ev.target.value.replace(/[^\d.,]/g, '');
     if (k === 'ing' && S.ing.fac) (S.ing.fac.precios ||= {})[pid] = v; else if (k === 'fac' && S.modal?.tipo === 'factura') (S.modal.precios ||= {})[pid] = v; return; }
@@ -3380,6 +3517,7 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); const v = ev.target.value.replace(/\D/g, ''); ev.target.value = v; const o = pedidoDe(S.dist.fecha, su); if (v === '' || +v === 0) delete o[pid]; else o[pid] = +v; refrescarTotalesPedido(su, pid); return; }
   const k = ev.target.dataset.key; if (!k || k === 'planAdd') return; let v = ev.target.value; if (ev.target.inputMode === 'numeric') { v = v.replace(/\D/g, ''); ev.target.value = v; } setKey(k, v); if (k !== 'pk.n' && !k.startsWith('visit.counts') && !k.startsWith('plan.')) despues(k); });
 document.addEventListener('change', async ev => {
+  if (ev.target.dataset?.pl) { plElige(ev.target.dataset.pl, ev.target); return; }
   if (ev.target.id === 'cdfecha') { const v = ev.target.value; const mal = !esFecha(v) || v > hoy() || v < addDays(hoy(), -31); if (mal) toast('Escoja una fecha de los últimos 31 días.'); S.t.cd.fecha = mal || v === hoy() ? null : v; render(); return; }
   if (ev.target.dataset?.cl && S.mode === 'tablet') { cintaCambio(ev.target.dataset.cl, ev.target); return; }
   if (ev.target.id === 'cdagregar') { if (!ev.target.value.trim()) return; const pid = buscarProdTablet(ev.target.value)?.id; if (!pid) { toast('Elija un producto de la lista.'); return; } const cd = S.t.cd; (cd.extra ||= []).push(pid);
