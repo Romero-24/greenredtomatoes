@@ -2438,7 +2438,7 @@ function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], c
 const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Lo vendido', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
 function filaVenta(cd, p) {
   const n = vendido(cd, p.id); const auto = cd.auto?.[p.id];
-  return `<div class="vt-row ${n ? 'on' : ''}" data-row="${p.id}">${thumb(p)}<div class="vt-nm"><b>${h(p.nombre)}</b>${auto !== undefined ? `<span class="vt-tag">Según la cinta: ${auto}</span>` : ''}</div>
+  return `<div class="vt-row ${n ? 'on' : ''}" data-row="${p.id}">${thumb(p)}<div class="vt-nm"><b>${h(p.nombre)}${cd.recetas?.[p.id] ? ` · ${h(cd.recetas[p.id])}` : ''}</b>${auto !== undefined ? `<span class="vt-tag">Según la cinta: ${auto}</span>` : ''}</div>
    <div class="stepper"><button data-act="vtMas" data-v="${p.id}|-1" aria-label="Uno menos de ${h(p.nombre)}" ${n ? '' : 'disabled'}>−</button><input data-vend="${p.id}" inputmode="numeric" value="${n || ''}" placeholder="0" aria-label="Vendidos de ${h(p.nombre)}"><button data-act="vtMas" data-v="${p.id}|1" aria-label="Uno más de ${h(p.nombre)}">+</button></div></div>`;
 }
 const resumenVenta = prods => { const con = prods.filter(p => vendido(S.t.cd, p.id) > 0); return `${sum(con.map(p => vendido(S.t.cd, p.id)))} unidades · ${con.length} ${con.length === 1 ? 'producto' : 'productos'}`; };
@@ -2462,7 +2462,7 @@ function tCierre() {
   if (cd.paso === 2) {
     const otros = S.t.prods.filter(x => !esMP(x) && !esLibre(x) && !prods.some(y => y.id === x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre));
     const agregar = otros.length ? `<select id="cdagregar" class="vt-add" aria-label="Agregar otro producto"><option value="">+ Agregar otro producto que vendió…</option>${otros.map(x => `<option value="${x.id}">${h(x.nombre)}</option>`).join('')}</select>` : '';
-    const lista = cd.buscar ? prods.filter(p => norm(p.nombre).includes(norm(cd.buscar))) : prods;
+    const lista = cd.buscar ? prods.filter(p => norm(p.nombre + ' ' + (cd.recetas?.[p.id] || '')).includes(norm(cd.buscar))) : prods;
     const grupos = S.cats.map(c => ({ c, ps: lista.filter(p => p.categoria_id === c.id) })).filter(g => g.ps.length);
     return top + `
      <div class="vt-bar"><input id="cdbuscar" data-buscar="cd" value="${h(cd.buscar)}" placeholder="Buscar producto…" autocomplete="off" aria-label="Buscar producto"><span class="vt-sum" id="vtsum">${resumenVenta(prods)}</span></div>
@@ -2563,7 +2563,7 @@ async function leerCinta() {
     cd.fotos = data.fotos || [];
     if (data.error) { cd.cintaErr = data.error; }
     else {
-      const L = data.lectura; cd.lectura = L; cd.auto = {};
+      const L = data.lectura; cd.lectura = L; cd.auto = {}; cd.recetas = data.recetas || {};
       if (L.total != null) cd.cinta = String(L.total);
       pagosDeLectura(cd, L);
       const ids = new Set(S.t.prods.map(p => p.id));
