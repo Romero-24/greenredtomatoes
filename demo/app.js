@@ -603,6 +603,96 @@ function refrescarCarro(pid) {
 }
 // Llenar el ingreso con la foto de una lista en papel: se lee con Claude, se revisa y se pone en el carrito
 const CARRO_FOTO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:4px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+// Hoja de cocina con foto: lee renglones, receta del día y cantidades por sucursal; se corrige en la ventana y se guarda en la distribución
+async function leerCocina(files) {
+  files = files.slice(0, 4);
+  const m = S.modal = { tipo: 'cocina', F: S.dist.fecha, leyendo: true, busy: false, err: '', fotos: [], filas: [], obs: '', fecha: null }; renderModal();
+  try {
+    const rutas = [];
+    for (const f of files) {
+      const c = await comprimir(f, 2200, 0.85); m.fotos.push(c.url); renderModal();
+      const path = `listas/${hoy()}/${crypto.randomUUID()}.jpg`;
+      const { error } = await sb.storage.from('facturas').upload(path, b64aBlob(c.data), { contentType: 'image/jpeg', upsert: false });
+      if (error) throw error; rutas.push(path);
+    }
+    const { data, error } = await sb.functions.invoke('leer-lista', { body: { fotos: rutas, modo: 'cocina' } });
+    if (error) throw error;
+    if (data?.error) m.err = data.error;
+    else if (data?.lectura && !data.lectura.filas) m.err = 'Falta desplegar de nuevo la función leer-lista en Supabase.';
+    else if (!data?.lectura?.legible) m.err = 'No se pudo leer la hoja de cocina. Tómela otra vez, de frente y con buena luz.';
+    else {
+      const L = data.lectura; m.fecha = esFecha(L.fecha) ? L.fecha : null; m.obs = L.observaciones || '';
+      m.filas = (L.filas || []).filter(x => (x.cantidades || []).some(c => c.cantidad > 0 || c.dudosa)).map(x => {
+        const pid = S.P[x.producto_id] && esCocina(x.producto_id) ? x.producto_id : ''; const q = {}, dud = {};
+        (x.cantidades || []).forEach(c => { if (c.cantidad > 0) q[c.sucursal_id] = String(Math.round(c.cantidad)); if (c.dudosa) dud[c.sucursal_id] = true; });
+        return { nom: pid ? S.P[pid].nombre : x.texto, pid, receta: x.receta || '', q, dud, usar: !!pid }; });
+      if (!m.filas.length) m.err = 'La hoja no tiene cantidades.';
+    }
+  } catch (e) { m.err = esRed(e) ? 'Sin internet no se puede leer la hoja.' : /not found|404|Failed to send/i.test(errMsg(e)) ? 'La lectura de listas todavía no está instalada en Supabase.' : 'No se pudo leer la hoja: ' + errMsg(e); }
+  m.leyendo = false; if (S.modal === m) renderModal();
+}
+// Sucursal que ya se mandó a armar o ya tiene envío ese día: no se toca desde la foto (se duplicaría)
+const cocFija = (F, s) => !!envioDe(s, F) || (S.listaOk && !!listoDe(F, s));
+const cocListas = m => m.filas.filter(x => x.usar && x.pid);
+const cocTot = (m, s) => sum(cocListas(m).map(x => +x.q[s] || 0));
+const cocFila = (m, x) => sum(S.suc.map(s => +x.q[s.id] || 0));
+function cocRefrescar() {
+  const m = S.modal; m.filas.forEach((x, i) => { const c = $('coct-' + i); if (c) c.textContent = cocFila(m, x) || ''; });
+  S.suc.forEach(s => { const c = $('cocs-' + s.id); if (c) c.textContent = cocTot(m, s.id) || ''; });
+  const g = $('cocg'); if (g) g.textContent = sum(S.suc.map(s => cocTot(m, s.id))) || '';
+}
+function htmlCocina(m) {
+  const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<a class="th" href="${u}" data-act="cocVer" data-v="${i}"><img src="${u}" alt="Foto ${i + 1} de la hoja"></a>`).join('')}</div>${m.ver != null ? `<img class="coc-foto" src="${m.fotos[m.ver]}" alt="Hoja de cocina">` : ''}` : '';
+  const n = cocListas(m).length; const fijas = S.suc.filter(s => cocFija(m.F, s.id));
+  const cuerpo = m.leyendo ? '<div class="flash warn">Leyendo la hoja… tarda unos segundos.</div>' : m.err ? `<div class="err">${h(m.err)}</div>` : `
+   ${m.fecha && m.fecha !== m.F ? `<div class="flash warn row" style="justify-content:space-between"><span>La hoja dice <b>${fFecha(m.fecha)}</b> y se va a guardar el <b>${fFecha(m.F)}</b>.</span><button class="btn" data-act="cocFecha">Guardar el ${fFecha(m.fecha)}</button></div>` : ''}
+   ${fijas.length ? `<div class="flash warn small">${fijas.map(s => h(s.nombre)).join(', ')}: ya se mandó a armar, no se cambia.</div>` : ''}
+   <div class="tbl-wrap lista-tbl"><table class="coc-tbl"><thead><tr><th></th><th>Producto</th><th>Receta del día</th>${S.suc.map(s => `<th class="r">${h(s.nombre)}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>
+   ${m.filas.map((x, i) => `<tr class="${x.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-coc="usar|${i}" ${x.usar ? 'checked' : ''}${x.creando ? ' disabled' : ''} aria-label="Usar ${h(x.nom)}"></td>
+     <td><input class="li-prod" list="coc-prods" data-coc="nom|${i}" value="${h(x.nom)}" placeholder="Producto…" autocomplete="off" aria-label="Producto">${x.pid ? '' : '<span class="pill warn">Nuevo: marque para crearlo</span>'}</td>
+     <td><input class="coc-rec" data-coc="rec|${i}" value="${h(x.receta)}" autocomplete="off" aria-label="Receta de ${h(x.nom)}"></td>
+     ${S.suc.map(s => `<td class="r"><input class="coc-n${x.dud[s.id] ? ' dud' : ''}" data-coc="q|${i}|${s.id}" inputmode="numeric" value="${h(x.q[s.id] || '')}" ${cocFija(m.F, s.id) ? 'disabled' : ''} aria-label="${h(x.nom)} para ${h(s.nombre)}"></td>`).join('')}<td class="r"><b id="coct-${i}">${cocFila(m, x) || ''}</b></td></tr>`).join('')}
+   </tbody><tfoot><tr><td></td><td colspan="2"><button class="btn" data-act="cocMas">+ Agregar fila</button></td>${S.suc.map(s => `<td class="r"><b id="cocs-${s.id}">${cocTot(m, s.id) || ''}</b></td>`).join('')}<td class="r"><b id="cocg">${sum(S.suc.map(s => cocTot(m, s.id))) || ''}</b></td></tr></tfoot></table></div>
+   <datalist id="coc-prods">${activos().filter(p => esCocina(p.id)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
+  return `<div class="overlay" data-act="mCancelBg"><div class="modal wide coc-modal" role="dialog" aria-modal="true" aria-label="Hoja de cocina"><h2>Hoja de cocina · ${fFecha(m.F)}</h2>${fotos}${cuerpo}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel" ${m.busy ? 'disabled' : ''}>${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="cocGuardar" ${n && !m.busy ? '' : 'disabled'}>${m.busy ? 'Guardando…' : `Guardar ${n} ${n === 1 ? 'producto' : 'productos'}`}</button>` : ''}</div></div></div>`;
+}
+async function cocCambio(d, t) {
+  const m = S.modal; const [c, i, su] = d.split('|'); const x = m.filas[+i]; if (!x || m.busy) return;
+  if (c === 'nom') { const nom = t.value.trim().replace(/\s+/g, ' '); const p = S.prods.find(p => p.activo && esCocina(p.id) && norm(p.nombre) === norm(nom));
+    const antes = x.pid; x.nom = p ? p.nombre : nom; x.pid = p ? p.id : ''; if (x.pid !== antes) { x.usar = !!p; renderModal(); } return; }
+  if (c === 'usar') { x.usar = t.checked;
+    if (x.usar && !x.pid) { x.creando = true; renderModal();
+      try { if (x.nom.length < 2) throw new Error('Escriba el nombre del producto.');
+        const nombre = x.nom.charAt(0).toUpperCase() + x.nom.slice(1); const ya = S.prods.find(p => norm(p.nombre) === norm(nombre));
+        if (ya) throw new Error(ya.nombre + ' ya existe, pero no está activo en la categoría Cocina.');
+        const pq = S.cats.find(k => k.id === 'coc')?.paquete_default || 1; const id = await rpc('crear_producto', { p_nombre: nombre, p_categoria: 'coc', p_por_paquete: pq, p_costo: null });
+        const p = { id, nombre, categoria_id: 'coc', por_paquete: pq, activo: true }; S.prods.push(p); S.P[id] = p; x.pid = id; x.nom = nombre; toast('Producto nuevo en Cocina: ' + h(nombre)); }
+      catch (e) { x.usar = false; toast(h(errMsg(e))); }
+      x.creando = false; }
+    if (S.modal === m) renderModal(); return; }
+  if (c === 'rec') x.receta = t.value;
+  if (c === 'q') { x.q[su] = t.value.replace(/\D/g, ''); if (t.value !== x.q[su]) t.value = x.q[su]; delete x.dud[su]; t.classList.remove('dud'); cocRefrescar(); }
+}
+async function cocGuardar() {
+  const m = S.modal; if (!m || m.busy) return; const F = m.F; const L = cocListas(m); if (!L.length) return;
+  const dud = L.flatMap(x => S.suc.filter(s => x.dud[s.id] && !cocFija(F, s.id)).map(s => x.nom + ' en ' + s.nombre));
+  if (dud.length && !m.avisado) { m.avisado = true; toast('Revise lo marcado en amarillo: ' + h(dud.slice(0, 3).join(', ')) + (dud.length > 3 ? '…' : '') + '. Si está bien, toque Guardar otra vez.'); return; }
+  m.busy = true; renderModal();
+  try {
+    if (!S.pedCargados[F]) { await releerPedidos(F); if (!S.pedCargados[F]) throw new Error('No se pudo leer la distribución de ese día.'); }
+    const tot = {}, rec = {};
+    for (const x of L) { for (const s of S.suc) { const k = s.id + '|' + x.pid; tot[k] = (tot[k] || 0) + (+x.q[s.id] || 0); } const r = x.receta.trim(); if (r) rec[x.pid] = rec[x.pid] ? rec[x.pid] + ' / ' + r : r; }
+    const pon = [], quita = [];
+    for (const [k, n] of Object.entries(tot)) { const [s, pid] = k.split('|'); if (cocFija(F, s)) continue; if (n > 0) pon.push({ fecha: F, sucursal_id: s, producto_id: +pid, unidades: n }); else if (S.pedidos[F]?.[s]?.[pid]) quita.push([s, pid]); }
+    if (pon.length) await q(S.borrOk ? sb.from('distribucion_borrador').upsert(pon.map(x => ({ ...x, user_id: S.uid, cambiado_en: new Date().toISOString() }))) : sb.from('pedidos_dia').upsert(pon));
+    for (const [s, pid] of quita) await guardarPedido(s, pid, 0, F);
+    const recs = Object.entries(rec).map(([pid, receta]) => ({ fecha: F, producto_id: +pid, receta })); if (recs.length) await q(sb.from('recetas_dia').upsert(recs));
+    await releerPedidos(F);
+    Object.assign(S.dist, { fecha: F, prov: '', cat: 'coc', elegido: true, buscar: '', vista: 'todas' });
+    if (S.modal === m) S.modal = null; render(); toast('Hoja de cocina guardada: ' + sum(pon.map(x => x.unidades)) + ' unidades. Revise y mande a armar.');
+  } catch (e) { m.busy = false; toast('No se pudo guardar: ' + h(errMsg(e))); if (S.modal === m) renderModal(); }
+}
 async function leerLista(files, destino = 'ing') {
   files = files.slice(0, 4);
   const m = S.modal = { tipo: 'lista', destino, suc: S.inv.suc, leyendo: true, err: '', fotos: [], items: [], obs: '' }; renderModal();
@@ -1413,6 +1503,7 @@ function vPedido() {
    </div>
    ${F < hoy() ? `<div class="flash warn small">${DIST_EDITABLE ? 'Día pasado: queda registrado con esta fecha.' : 'Es un día que ya pasó: solo para consultar.'}</div>` : ''}`;
   const filtros = `<div id="dtiles">${dTiles(F)}</div><div class="row"><input id="distbuscar" data-buscar="dist" value="${h(S.dist.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">${tk && !pasado ? (tandasHechas(F).includes(tk) ? `<span class="pill ok">✓ ${h(tandaNombre(tk))} listo</span>` : `<button class="btn primary" data-act="dTanda" data-v="${tk}">Listo con ${h(tandaNombre(tk))}</button>`) : ''}</div>
+   ${!dprov && cat === 'coc' && !pasado ? `<div class="inv-foto"><b>Hoja de cocina</b><div class="row" style="gap:8px;flex-wrap:nowrap"><label class="btn primary ing-lista-btn" for="cocfotocam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="cocfoto">Subir foto</label></div><input type="file" id="cocfotocam" accept="image/*" capture="environment" hidden><input type="file" id="cocfoto" accept="image/*" multiple hidden></div>` : ''}
    ${dprov && !prods.length ? '<div class="note small">No hay nada de este proveedor en bodega.</div>' : ''}`;
   const tabsSuc = `<div class="suc-tabs" role="tablist" aria-label="Sucursal">${S.suc.map(x => { const [st, stT] = estadoDist(F, x.id);
     return `<button role="tab" class="suc-tab ${st}" data-act="dsuc" data-v="${x.id}" aria-selected="${!todas && x.id === S.dist.suc}" title="${stT}"><span class="dot" style="background:${colorSuc(x.id)}"></span>${h(x.nombre)}${st === 'listo' || st === 'armado' ? '<span class="ok-m" aria-label="lista">✓</span>' : ''}</button>`; }).join('')}</div>`;
@@ -2685,6 +2776,7 @@ function renderModal() {
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
   if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
+  if (m.tipo === 'cocina') { const y = el.querySelector('.lista-tbl')?.scrollTop || 0; el.innerHTML = htmlCocina(m); const w = el.querySelector('.lista-tbl'); if (w) w.scrollTop = y; return; }
   if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
   if (m.tipo === 'edIng') { el.innerHTML = htmlEdIng(m); return; }
   if (m.tipo === 'editar') { el.innerHTML = htmlEditar(m); return; }
@@ -2771,6 +2863,10 @@ document.addEventListener('click', async ev => {
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'listaPoner': listaPoner(); return;
+      case 'cocGuardar': await cocGuardar(); return;
+      case 'cocVer': ev.preventDefault(); S.modal.ver = S.modal.ver === +v ? null : +v; renderModal(); return;
+      case 'cocMas': S.modal.filas.push({ nom: '', pid: '', receta: '', q: {}, dud: {}, usar: false }); renderModal(); return;
+      case 'cocFecha': { const m = S.modal; m.F = m.fecha; if (!S.pedCargados[m.F]) await releerPedidos(m.F); if (S.modal === m) renderModal(); return; }
       case 'invGrupo': S.inv.grupo = v; break;
       case 'ingQuitar': delete S.ing.qty[v]; break;
       case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
@@ -3201,6 +3297,7 @@ function despues(k) {
   if (k === 'pk.n' || k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 }
 document.addEventListener('input', ev => {
+  if (/^(q|rec)\|/.test(ev.target.dataset?.coc || '') && S.modal?.tipo === 'cocina') { cocCambio(ev.target.dataset.coc, ev.target); return; }
   if (ev.target.dataset?.precio) { const [k, pid] = ev.target.dataset.precio.split('|'); const v = ev.target.value.replace(/[^\d.,]/g, '');
     if (k === 'ing' && S.ing.fac) (S.ing.fac.precios ||= {})[pid] = v; else if (k === 'fac' && S.modal?.tipo === 'factura') (S.modal.precios ||= {})[pid] = v; return; }
   if (ev.target.dataset?.ed != null && S.modal?.tipo === 'editar') { const c = S.modal.campos[+ev.target.dataset.ed]; c.v = ev.target.value; const b = document.querySelector('[data-act=edGuardar]'); if (c.t === 'select' || !b) renderModal(); else { const val = Object.fromEntries(S.modal.campos.map(x => [x.k, x.v])); const n = S.modal.campos.filter(x => (!x.si || x.si(val)) && String(x.v).trim() !== String(x.orig)).length; b.disabled = !n; b.textContent = n ? 'Guardar' : 'Sin cambios'; } return; }
@@ -3243,6 +3340,8 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.ei && S.modal?.tipo === 'edIng') { S.modal.q[ev.target.dataset.ei] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
+  if (ev.target.id === 'cocfoto' || ev.target.id === 'cocfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerCocina(files); return; }
+  if (ev.target.dataset?.coc && S.modal?.tipo === 'cocina') { await cocCambio(ev.target.dataset.coc, ev.target); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
     if (c === 'usar' && ev.target.checked && !it.pid) { await liCrear(+i); return; }
