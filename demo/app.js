@@ -2810,6 +2810,53 @@ async function comprimir(file, max = 2200, calidad = 0.85) {
     return { url: dataUrl, data: dataUrl.split(',')[1], media_type: 'image/jpeg' };
   } finally { URL.revokeObjectURL(url); }
 }
+/* Cámara dentro de la app: en Android, abrir la cámara del equipo puede cerrar el navegador por falta de memoria */
+const camaraPropia = () => !!navigator.mediaDevices?.getUserMedia && matchMedia('(pointer: coarse)').matches && !/iPhone|iPad|Macintosh/.test(navigator.userAgent);
+let FOTO = null;
+function cerrarFoto() { if (!FOTO) return; FOTO.stream?.getTracks().forEach(t => t.stop()); if (FOTO.url) URL.revokeObjectURL(FOTO.url); FOTO.el.remove(); FOTO = null; }
+async function abrirFoto(id) {
+  cerrarFoto();
+  const el = document.createElement('div'); el.className = 'fotocam'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Tomar foto');
+  const F = FOTO = { id, el, stream: null, url: null, blob: null }; document.body.appendChild(el);
+  const pie = html => `<div class="fotocam-pie"><button class="tbtn" data-fc="cerrar">Cancelar</button>${html}</div>`;
+  const enVivo = async () => {
+    el.innerHTML = `<div class="fotocam-v"><span>Iniciando cámara…</span></div>${pie('')}`;
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false });
+      if (FOTO !== F) { st.getTracks().forEach(t => t.stop()); return; }
+      F.stream = st; const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = st; F.v = v;
+      await v.play(); if (FOTO !== F) return;
+      el.innerHTML = `<div class="fotocam-v"></div>${pie('<button class="tbtn primary" data-fc="tomar">Tomar foto</button>')}`; el.firstChild.appendChild(v);
+    } catch (e) {
+      if (FOTO !== F) return; F.stream?.getTracks().forEach(t => t.stop()); F.stream = null;
+      el.innerHTML = `<div class="fotocam-v"><div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara en el navegador.' : h(errMsg(e))}</span></div></div>${pie(`<label class="tbtn" for="${id}" data-nativa>Cámara del equipo</label><button class="tbtn primary" data-fc="otra">Reintentar</button>`)}`;
+    }
+  };
+  el.addEventListener('click', async ev => {
+    ev.stopPropagation(); if (ev.target.closest('[data-nativa]')) { setTimeout(cerrarFoto, 0); return; }
+    const a = ev.target.closest('[data-fc]')?.dataset.fc; if (!a) return;
+    if (a === 'cerrar') return cerrarFoto();
+    if (a === 'otra') { if (F.url) URL.revokeObjectURL(F.url); F.url = F.blob = null; return enVivo(); }
+    if (a === 'tomar') {
+      const v = F.v; if (!v?.videoWidth || F.busy) return; F.busy = true;
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+      const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .92)); c.width = c.height = 0; F.busy = false; if (FOTO !== F) return;
+      if (!b) { toast('No se pudo tomar la foto.'); return; }
+      F.stream.getTracks().forEach(t => t.stop()); F.stream = F.v = null; F.blob = b; F.url = URL.createObjectURL(b);
+      el.innerHTML = `<div class="fotocam-v"><img src="${F.url}" alt="Foto tomada"></div>${pie('<button class="tbtn" data-fc="otra">Repetir</button><button class="tbtn primary" data-fc="usar">Usar foto</button>')}`; return;
+    }
+    if (a === 'usar') {
+      const inp = $(id); const b = F.blob; cerrarFoto(); if (!inp || !b) { toast('No se pudo agregar la foto. Tómela otra vez.'); return; }
+      const dt = new DataTransfer(); dt.items.add(new File([b], 'foto.jpg', { type: 'image/jpeg' })); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  await enVivo();
+}
+document.addEventListener('click', ev => {
+  const l = ev.target.closest?.('label[for]'); if (!l || l.hasAttribute('data-nativa')) return;
+  const inp = $(l.htmlFor); if (inp?.type !== 'file' || inp.getAttribute('capture') !== 'environment' || inp.disabled || !camaraPropia()) return;
+  ev.preventDefault(); ev.stopPropagation(); abrirFoto(inp.id);
+}, true);
 async function leerCinta() {
   const cd = S.t.cd; cd.leyendo = true; cd.cintaErr = ''; render();
   try {
