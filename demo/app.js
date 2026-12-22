@@ -208,7 +208,7 @@ async function cargarOficina() {
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
-    const [pedsF, exis, compras, merP, facts, provProd, gastos] = await Promise.all([
+    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(todasFilas(() => sb.rpc('existencias').neq('cantidad', 0)).then(data => ({ data }), error => ({ error }))),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
@@ -216,7 +216,9 @@ async function cargarOficina() {
       opc(sb.from('facturas').select('*, proveedores(nombre)').order('id', { ascending: false }).limit(400)),
       opc(sb.from('proveedor_productos').select('proveedor_id,producto_id')),
       opc(sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).limit(300)),
+      opc(sb.from('cierres').select('sucursal_id,fecha,pago_efectivo,pago_tarjeta,pago_por_cobrar').order('fecha', { ascending: false }).limit(200)),
     ]);
+    S.pagUlt = {}; for (const c of pagUlt || []) S.pagUlt[c.sucursal_id] ??= c;
     S.facturas = facts || []; S.facturasOk = !!facts;
     S.pp = provProd || []; S.ppOk = !!provProd;
     S.gastos = gastos || []; S.gastosOk = !!gastos;
@@ -446,6 +448,12 @@ let HOJA_M; const hojaPos = () => HOJA_M ||= (() => { const m = {}; HOJA.forEach
 // [sección, posición] de un producto: por nombre en la hoja; si no está, al final de la sección de su categoría
 const hojaDe = p => hojaPos()[norm(p.nombre)] || [(i => i < 0 ? HOJA.length : i)(HOJA.findIndex(x => x[1].includes(p.categoria_id))), 999];
 const hojaOrden = (a, b) => { const x = hojaDe(a), y = hojaDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
+// Ventas del último cierre de la sucursal, por forma de pago
+function cobradoKpi(suc) {
+  const c = S.pagUlt?.[suc]; if (!c) return '';
+  const L = [['Efectivo', c.pago_efectivo], ['Tarjeta', c.pago_tarjeta], ['Por cobrar', c.pago_por_cobrar]], hay = c.pago_efectivo != null || c.pago_tarjeta != null;
+  return `<div class="kpi"><span class="muted">Ventas · ${fFecha(c.fecha)}</span><b class="num">${hay ? money(sum(L.map(x => +x[1] || 0))) : '—'}</b>${hay ? `<dl class="kpi-det">${L.map(([t, v]) => `<div><dt>${t}</dt><dd class="num">${money(+v || 0)}</dd></div>`).join('')}</dl>` : '<span class="muted">sin pagos en ese cierre</span>'}</div>`;
+}
 function vInvSuc() {
   const I = S.inv; if (!I.suc) I.suc = S.suc[0]?.id;
   const ex = S.exist[I.suc] || {}; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
@@ -459,6 +467,7 @@ function vInvSuc() {
   return head('Administración', 'Inventario de sucursales', 'Lo que el sistema calcula que tiene cada sucursal ahora: último conteo + lo que recibió − lo que vendió − las mermas aprobadas. Úselo para cargar el inventario inicial o corregirlo después de contar.') + `
   <div class="chips">${S.suc.map(s => `<button class="chip" data-act="invSuc" data-v="${s.id}" aria-pressed="${I.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div>
   <div class="kpis"><div class="kpi"><span class="muted">Unidades en ${h(sucNombre(I.suc))}</span><b class="num">${tot.u}</b><span class="muted">según el sistema</span></div><div class="kpi"><span class="muted">Valor al costo</span><b class="num">${money(tot.v)}</b><span class="muted">${S.ultCierre[I.suc] ? 'último cierre ' + fFecha(S.ultCierre[I.suc]) : 'sin cierres todavía'}</span></div>
+   ${cobradoKpi(I.suc)}
    ${negativos ? `<div class="kpi bad"><span class="muted">En negativo</span><b class="num">${negativos}</b><span class="muted">productos: vendió más de lo que el sistema sabía. Cuéntelos y ajuste.</span></div>` : ''}</div>
   <section class="panel stack">
    <div class="row inv-bar" style="gap:10px;flex-wrap:wrap"><input id="invbuscar" data-buscar="inv" value="${h(I.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
@@ -2857,6 +2866,11 @@ document.addEventListener('click', ev => {
   const inp = $(l.htmlFor); if (inp?.type !== 'file' || inp.getAttribute('capture') !== 'environment' || inp.disabled || !camaraPropia()) return;
   ev.preventDefault(); ev.stopPropagation(); abrirFoto(inp.id);
 }, true);
+// Un ingrediente no se vende suelto, y la comida que tiene receta se descuenta por sus ingredientes: esas líneas son platos
+function cintaAPlatos(items) {
+  for (const it of items || []) { const p = S.t.prods.find(p => p.id === it.producto_id); if (!p) continue;
+    if (esMP(p) || esLibre(p) || (p.categoria_id === 'coc' && S.t.recOk && S.t.recetas?.[clavePlato(it.texto)]?.items?.length)) it.producto_id = null; }
+}
 async function leerCinta() {
   const cd = S.t.cd; cd.leyendo = true; cd.cintaErr = ''; render();
   try {
@@ -2868,6 +2882,7 @@ async function leerCinta() {
       const L = data.lectura; cd.lectura = L; cd.auto = {}; cd.recetas = data.recetas || {};
       if (L.total != null) cd.cinta = String(L.total);
       pagosDeLectura(cd, L);
+      cintaAPlatos(L.items);
       const ids = new Set(S.t.prods.map(p => p.id));
       for (const it of L.items || []) if (it.producto_id != null && ids.has(it.producto_id) && it.cantidad != null) cd.auto[it.producto_id] = (cd.auto[it.producto_id] || 0) + it.cantidad;
       for (const [pid, n] of Object.entries(cd.auto)) cd.vend[pid] = String(n);

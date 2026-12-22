@@ -540,3 +540,8 @@ input.vt-add{width:100%;padding:0 16px}
 .fotocam-pie{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
 .fotocam-pie .tbtn{display:inline-flex;align-items:center;color:#F7EFDF;border-color:rgba(247,239,223,.6);background:transparent}
 .fotocam-pie .tbtn.primary{color:#101a13;background:#F7EFDF;border-color:#F7EFDF}
+
+.kpi-det{margin:6px 0 0;display:grid;gap:4px;font-size:14px}
+.kpi-det div{display:flex;justify-content:space-between;gap:10px}
+.kpi-det dt{color:var(--muted)}
+.kpi-det dd{margin:0;color:var(--ink);font-weight:600}
