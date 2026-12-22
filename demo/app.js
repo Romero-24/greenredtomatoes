@@ -1305,7 +1305,7 @@ async function guardarCobro() {
 const GAS_PILL = { pendiente: '<span class="pill warn">Por aprobar</span>', aprobado: '<span class="pill ok">Aprobado</span>', rechazado: '<span class="pill bad">Rechazado</span>', sin_enviar: '<span class="pill neutral">Sin enviar</span>' };
 function nuevoGasto() { return { monto: '', concepto: '', foto: null, client: uuid(), err: '' }; }
 const gastosTablet = () => [...S.t.queue.filter(x => x.tipo === 'gas').map(x => ({ ...x.local, estado: 'sin_enviar' })), ...(S.t.gastos || [])];
-const gastosHoyTablet = () => sum(gastosTablet().filter(g => g.fecha === hoy() && g.estado !== 'rechazado').map(g => +g.monto));
+const gastosHoyTablet = () => sum(gastosTablet().filter(g => g.fecha === cdF(S.t.cd) && g.estado !== 'rechazado').map(g => +g.monto));
 function gastoLinea(ef, g) {
   if (!(g > 0)) return '';
   return `<div class="row small" style="gap:18px"><span>Gastos de emergencia <b>${money(g)}</b></span><span>Efectivo a entregar <b class="${ef - g < 0 ? 'neg' : ''}">${money(ef - g)}</b></span></div>`;
@@ -2419,6 +2419,7 @@ function tHome() {
    <button class="big" data-act="tview" data-v="recibir"><span class="ico">${ICON.scan}</span><b>Recibir envío</b>${pend ? `<span class="badge">${pend} por recibir</span>` : ''}</button>
    <button class="big" data-act="${c ? (puedeCorregir() ? 'cdCorregir' : 'nada') : 'tview'}" data-v="cierre" ${c && !puedeCorregir() ? 'disabled' : ''}><span class="ico">${ICON.cierre}</span><b>Cierre del día</b><span class="muted" style="font-size:16px">${c ? 'Ya cerró hoy: ' + h(c.firmado_por) + ' a las ' + fHora(c.cerrado_en) + (puedeCorregir() ? '. Toque para corregir (hasta 15 min después).' : '') : (DEMO ? '' : 'Foto de la cinta, revisar lo vendido y firmar.')}</span>${c ? '<span class="badge" style="background:var(--olive)">Hecho</span>' : ''}</button>
   </div>
+  ${c ? `<div class="row"><button class="tbtn ghost" data-act="cdOtro">Cierre de otro día</button></div>` : ''}
   <button class="big asis-big mer-big" data-act="merIr"><span class="ico">${ICON.merma}</span><span class="mer-big-tx"><b>Reportar merma</b>${DEMO ? '' : '<span class="muted" style="font-size:16px">Producto vencido, dañado o regalado.</span>'}</span>${(S.t.mermas || []).some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${S.t.mermas.filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>
   ${S.t.gastosOk ? `<button class="big asis-big mer-big gas-big" data-act="gasIr"><span class="ico">${ICON.gasto}</span><span class="mer-big-tx"><b>Gasto de emergencia</b></span>${gastosTablet().some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${gastosTablet().filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>` : ''}
   ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'gas' ? 'Gasto de emergencia · ' + money(x.args.p_monto) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)} · ${fCuando(x.args.p_en)}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
@@ -2537,6 +2538,11 @@ const sinProductos = () => !(S.t.relevantes && S.t.relevantes.length);
 function ordenCierre() { const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i])); const cd = S.t.cd || {};
   const base = S.t.prods.filter(p => !esMP(p) && !esLibre(p)).filter(p => (S.t.relevantes || []).includes(p.id) || (cd.extra || []).includes(p.id) || cd.auto?.[p.id] !== undefined || cd.vend?.[p.id] !== undefined);
   return base.slice().sort((a, b) => (orden[a.categoria_id] ?? 99) - (orden[b.categoria_id] ?? 99) || a.nombre.localeCompare(b.nombre)); }
+// Prueba: la tablet escoge la fecha del cierre (sin escoger, es hoy)
+const cdF = cd => cd?.fecha || hoy();
+const cdFechaCampo = cd => cd.correccion ? '' : `<div class="field"><label for="cdfecha">Fecha del cierre</label><input type="date" id="cdfecha" value="${cdF(cd)}" min="${addDays(hoy(), -31)}" max="${hoy()}" style="height:56px;font-size:18px;width:220px;max-width:100%"></div>`;
+// Un cierre de otro día se guarda al final de ese día, para que cuadre con lo que entró y lo que se vendió
+const cdEn = F => F < hoy() ? new Date(F + 'T23:59:00-06:00').toISOString() : new Date().toISOString();
 function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], client: uuid(), paso: 1, buscar: '' }; }
 const pasosBar = cd => `<div class="pasos">${['Cinta de la caja', 'Lo vendido', 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
 function filaVenta(cd, p) {
@@ -2556,7 +2562,7 @@ function tCierre() {
   const top = `<button class="back" data-act="tview" data-v="home">← Inicio</button><h1>${cd.correccion ? 'Corregir cierre del día' : 'Cierre del día'}</h1>${corr}${pasosBar(cd)}`;
 
   if (cd.paso === 1) return top + `
-   
+   ${cdFechaCampo(cd)}
    ${cintaBox(cd)}
    <div class="field"><label for="cinta">Total de la cinta ($)</label><input id="cinta" data-key="t.cd.cinta" inputmode="decimal" value="${h(cd.cinta)}" placeholder="0.00" style="height:56px;font-size:22px;width:200px;max-width:100%"></div>
    ${pagosBox(cd)}
@@ -2578,6 +2584,7 @@ function tCierre() {
   // paso 3: revisar y firmar
   const filas = prods.filter(p => vendido(cd, p.id) > 0); const unidades = sum(filas.map(p => vendido(cd, p.id)));
   return top + `
+   ${cdF(cd) !== hoy() ? `<div class="flash warn">Es el cierre del <b>${fFecha(cdF(cd))}</b>, no de hoy. <button class="linkbtn" data-act="cdPaso" data-v="1">Cambiar</button></div>` : ''}
    <div class="vt-resumen"><div><span>Unidades vendidas</span><b>${unidades}</b></div><div><span>Productos</span><b>${filas.length}</b></div><div><span>Total de la cinta</span><b>$${(+cd.cinta || 0).toFixed(2)}</b></div></div>
    <div class="row small" style="gap:18px"><span>Efectivo <b>${money(pNum(cd.pef))}</b></span><span>Tarjeta <b>${money(pNum(cd.pta))}</b></span><span>Por cobrar <b>${money(sum(pagosCd(cd).por_cobrar.map(x => x.monto)))}</b>${pagosCd(cd).por_cobrar.length ? ' (' + pagosCd(cd).por_cobrar.map(x => h(x.cliente)).join(', ') + ')' : ''}</span></div>
    ${gastoLinea(pNum(cd.pef), gastosHoyTablet())}
@@ -2588,6 +2595,7 @@ function tCierre() {
    <div class="sticky-foot"><button class="tbtn ghost" data-act="cdPaso" data-v="2">← Lo vendido</button><button class="tbtn primary" data-act="approveCd" style="margin-left:auto" ${pagosFalta(cd) ? 'disabled' : ''}>${cd.correccion ? 'Guardar con mi PIN' : 'Cerrar el día con mi PIN'}</button></div>`;
 }
 function tHecho() {
+  const o = S.t.hechoF; if (o) return `<div class="hecho"><div class="check">✓</div><h1>Cierre del ${fFecha(o.fecha)} guardado</h1><p class="muted" style="font-size:18px;margin:0">${S.t.queue.some(x => x.tipo === 'cd') ? 'Se enviará cuando vuelva el internet.' : 'Firmó ' + h(o.firma) + '.'}</p><div class="row" style="justify-content:center"><button class="tbtn primary" data-act="tview" data-v="home">Volver al inicio</button></div></div>`;
   const u = S.t.ultimo; const min = u ? Math.max(0, 15 - Math.floor((Date.now() - new Date(u.cerrado_en)) / 60000)) : 0;
   return `<div class="hecho"><div class="check">✓</div><h1>¡Día cerrado!</h1><p class="muted" style="font-size:18px;margin:0">Gracias, ${h(u?.firmado_por || '')}. Oficina central ya ${S.t.queue.some(x => x.tipo === 'cd') ? 'lo recibirá cuando vuelva el internet' : 'lo puede ver'}.</p>
    <div class="row" style="justify-content:center">${min > 0 ? `<button class="tbtn ghost" data-act="cdCorregir">Corregir (quedan ${min} min)</button>` : ''}<button class="tbtn primary" data-act="tview" data-v="home">Volver al inicio</button></div></div>`;
@@ -2647,7 +2655,7 @@ function cintaBox(cd) {
   const L = cd.lectura; const fotos = cd.fotosLocal || [];
   const lineas = (L?.items || []).map((x, i) => ({ x, i })); const con = ({ x }) => cintaProd(x.producto_id);
   const sinProducto = lineas.filter(l => !con(l)), conProducto = lineas.filter(con);
-  const fechaMal = L?.fecha && L.fecha !== hoy();
+  const fechaMal = L?.fecha && L.fecha !== cdF(cd); const fechaSirve = fechaMal && !cd.correccion && esFecha(L.fecha) && L.fecha <= hoy() && L.fecha >= addDays(hoy(), -31);
   return `<div class="panel stack cinta-box">
    <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>Cinta de la caja</h3>${DEMO ? '' : '<span class="muted small">Tome foto del <b>cierre de día</b> y del <b>reporte de ventas de items</b>. Si la cinta es larga, tome varias fotos. Es opcional: también puede anotar todo a mano.</span>'}</div>
    <div class="row"><label class="tbtn primary" for="fcam" style="display:inline-flex;align-items:center">Tomar foto</label></div></div>
@@ -2658,7 +2666,7 @@ function cintaBox(cd) {
    ${cd.cintaErr ? `<div class="err">${h(cd.cintaErr)}</div>` : ''}
    ${L ? `<div class="stack" style="gap:8px">
      ${!L.legible ? '<div class="err">No se pudo leer la cinta. Tome la foto más de cerca, con buena luz, o anote los datos a mano.</div>' : ''}
-     ${fechaMal ? `<div class="err">Ojo: la cinta es del ${h(L.fecha.split('-').reverse().join('/'))}, no de hoy.</div>` : ''}
+     ${fechaMal ? `<div class="err">Ojo: la cinta es del ${h(L.fecha.split('-').reverse().join('/'))} y el cierre es del ${cdF(cd).split('-').reverse().join('/')}.${fechaSirve ? ` <button class="linkbtn" data-act="cdFechaCinta">Usar la fecha de la cinta</button>` : ''}</div>` : ''}
      <div class="row" style="gap:18px">${L.total != null ? `<span>Total de la cinta: <b>$${(+L.total).toFixed(2)}</b></span>` : ''}${(L.pagos || []).map(p => `<span class="muted small">${h(p.forma)}: ${p.monto != null ? '$' + (+p.monto).toFixed(2) : '?'}</span>`).join('')}</div>
      ${lineas.length ? `<div class="cl" id="cintalineas">
        ${sinProducto.length ? `<div class="cl-h"><b>Sin reconocer</b><span class="muted small">${sinProducto.length}</span></div><div class="cl-l">${sinProducto.map(({ x, i }) => cintaFila(x, i)).join('')}</div>` : ''}
@@ -2683,7 +2691,7 @@ async function comprimir(file, max = 2200, calidad = 0.85) {
 async function leerCinta() {
   const cd = S.t.cd; cd.leyendo = true; cd.cintaErr = ''; render();
   try {
-    const { data, error } = await sb.functions.invoke('leer-cinta', { body: { imagenes: cd.fotosLocal.map(f => ({ data: f.data, media_type: f.media_type })) } });
+    const { data, error } = await sb.functions.invoke('leer-cinta', { body: { fecha: cdF(cd), imagenes: cd.fotosLocal.map(f => ({ data: f.data, media_type: f.media_type })) } });
     if (error) throw error;
     cd.fotos = data.fotos || [];
     if (data.error) { cd.cintaErr = data.error; }
@@ -3283,6 +3291,8 @@ document.addEventListener('click', async ev => {
         confirmar('Ajustar inventario de ' + h(sucNombre(I.suc)), `Se fija lo contado en ${conteos.length} producto(s). Desde ahora el sistema calcula a partir de estos números. Queda en la bitácora con su nombre.`, 'Guardar ajuste', async () => {
           await rpc('ajustar_inventario', { p_sucursal: I.suc, p_conteos: conteos, p_motivo: I.motivo }); I.vals = {}; I.motivo = ''; await cargarOficina(); toast('Inventario ajustado.'); }); return; }
       case 'vtMas': { const [pid, d] = v.split('|'); const cd = S.t.cd; const n = Math.max(0, vendido(cd, pid) + +d); cd.vend[pid] = n ? String(n) : ''; refrescarVenta(pid); return; }
+      case 'cdFechaCinta': { const cd = S.t.cd; cd.fecha = cd.lectura.fecha === hoy() ? null : cd.lectura.fecha; break; }
+      case 'cdOtro': S.t.cd = { ...nuevoCd(), fecha: addDays(hoy(), -1) }; S.t.view = 'cierre'; window.scrollTo(0, 0); break;
       case 'cdIr': { const cd = S.t.cd; cd.paso = 2; cd.buscar = tProd(+v).nombre; window.scrollTo(0, 0); break; }
       case 'cdCorregir': { const u = S.t.ultimo; if (!puedeCorregir()) { toast('Pasaron más de 15 minutos. Pida a oficina central que lo corrija.'); return; }
         S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, pef: u.pef || '', pta: u.pta || '', pcob: (u.pcob || []).map(x => ({ ...x })), client: u.client, paso: 3, correccion: true }; S.t.view = 'cierre'; break; }
@@ -3300,16 +3310,18 @@ document.addEventListener('click', async ev => {
               try { await rpcConPagos('corregir_cierre', { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_pagos: pagosCd(cd) }); toast('Corrección guardada. Oficina central ya la ve.'); }
               catch (err) { if (!esRed(err)) throw err; delete item.args.p_en; encolar(item); S.t.online = false; toast('Sin internet: la corrección se enviará sola.'); }
             }
-            guardarUltimo(S.t.ultimo?.firmado_por || m.user, S.t.ultimo?.cerrado_en || new Date().toISOString()); S.t.cd = null; S.t.view = 'hecho';
+            guardarUltimo(S.t.ultimo?.firmado_por || m.user, S.t.ultimo?.cerrado_en || new Date().toISOString()); S.t.hechoF = null; S.t.cd = null; S.t.view = 'hecho';
           }); return;
         }
-        pedirFirma('Cerrar el día', async m => {
-          const item = { tipo: 'cd', rpc: 'cerrar_dia', args: { p_client: cd.client, p_fecha: hoy(), p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_en: new Date().toISOString(),
-            p_items: items(), p_pagos: pagosCd(cd) }, local: { firmado_por: m.user, cerrado_en: new Date().toISOString() } };
+        const F = cdF(cd); if (F === hoy() && S.t.cerrado) { toast('El cierre de hoy ya está hecho. Escoja otra fecha.'); return; }
+        pedirFirma(F === hoy() ? 'Cerrar el día' : 'Cierre del ' + fFecha(F), async m => {
+          const en = cdEn(F);
+          const item = { tipo: 'cd', rpc: 'cerrar_dia', args: { p_client: cd.client, p_fecha: F, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_en: en,
+            p_items: items(), p_pagos: pagosCd(cd) }, local: { firmado_por: m.user, cerrado_en: en } };
           if (cd.fotos?.length) { item.args.p_foto = cd.fotos[0]; item.args.p_lectura = { ...(cd.lectura || {}), fotos: cd.fotos }; }
-          try { await ejecutar(item); S.t.cerrado = item.local; }
-          catch (err) { if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: el cierre quedó guardado en la tablet y se enviará solo.'); }
-          guardarUltimo(m.user, item.local.cerrado_en); S.t.cd = null; S.t.view = 'hecho';
+          try { await ejecutar(item); if (F === hoy()) S.t.cerrado = item.local; }
+          catch (err) { if (/cierres_sucursal_id_fecha|duplicate key/i.test(errMsg(err))) throw new Error('Ya hay un cierre de esta sucursal del ' + fFecha(F) + '. Se corrige desde oficina, en Cierres diarios.'); if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: el cierre quedó guardado en la tablet y se enviará solo.'); }
+          if (F === hoy()) guardarUltimo(m.user, item.local.cerrado_en); S.t.hechoF = F === hoy() ? null : { fecha: F, firma: m.user }; S.t.cd = null; S.t.view = 'hecho';
         }); return; }
     }
     render();
@@ -3368,6 +3380,7 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); const v = ev.target.value.replace(/\D/g, ''); ev.target.value = v; const o = pedidoDe(S.dist.fecha, su); if (v === '' || +v === 0) delete o[pid]; else o[pid] = +v; refrescarTotalesPedido(su, pid); return; }
   const k = ev.target.dataset.key; if (!k || k === 'planAdd') return; let v = ev.target.value; if (ev.target.inputMode === 'numeric') { v = v.replace(/\D/g, ''); ev.target.value = v; } setKey(k, v); if (k !== 'pk.n' && !k.startsWith('visit.counts') && !k.startsWith('plan.')) despues(k); });
 document.addEventListener('change', async ev => {
+  if (ev.target.id === 'cdfecha') { const v = ev.target.value; const mal = !esFecha(v) || v > hoy() || v < addDays(hoy(), -31); if (mal) toast('Escoja una fecha de los últimos 31 días.'); S.t.cd.fecha = mal || v === hoy() ? null : v; render(); return; }
   if (ev.target.dataset?.cl && S.mode === 'tablet') { cintaCambio(ev.target.dataset.cl, ev.target); return; }
   if (ev.target.id === 'cdagregar') { if (!ev.target.value.trim()) return; const pid = buscarProdTablet(ev.target.value)?.id; if (!pid) { toast('Elija un producto de la lista.'); return; } const cd = S.t.cd; (cd.extra ||= []).push(pid);
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
