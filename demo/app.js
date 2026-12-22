@@ -144,7 +144,7 @@ async function entrar(userId) {
   if (perfil.rol === 'sucursal') {
     // Sucursal desactivada: la tablet ya no puede usarse
     try { const { data: su } = await sb.from('sucursales').select('activa').eq('id', perfil.sucursal_id).maybeSingle(); if (su && su.activa === false) { await sb.auth.signOut(); store.set('perfil', null); S.perfil = null; S.mode = 'login'; S.login.err = 'Esta sucursal ya no está activa. La tablet no se puede usar.'; return render(); } } catch { }
-    S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
+    tabletCambio(perfil.sucursal_id); S.mode = 'tablet'; render(); await cargarTablet(); flushQueue(); if (envioPendiente) { const c = envioPendiente; envioPendiente = null; await abrirRecepcion(c); } return; }
   S.mode = 'office'; S.view = perfil.rol === 'duena' ? 'resumen' : (VIEW_INICIAL[perfil.enfoque] || 'ingreso');
   S.dist.tab = 'pedido';
   const pos = posLeer(userId); if (pos) posAplicar(pos);
@@ -2367,8 +2367,18 @@ const pinPad = (act, len, filled, label, busy) => `<span class="field"><label>${
 document.addEventListener('submit', ev => { if (ev.target.id === 'loginform') { ev.preventDefault(); login(); } });
 
 /* =================== TABLET =================== */
+// Un mismo aparato puede entrar a varias sucursales (Ángel): lo guardado y lo pendiente de enviar es de cada una
+function tabletCambio(suc) {
+  const antes = S.t.suc ?? store.get('tabSuc', null);
+  const cola = [...(S.t.otras || []), ...S.t.queue].map(x => x.suc ? x : { ...x, suc: antes || suc });
+  S.t.queue = cola.filter(x => x.suc === suc); S.t.otras = cola.filter(x => x.suc !== suc); S.t.suc = suc; store.set('tabSuc', suc); guardarCola();
+  if (!antes || antes === suc) return;
+  for (const k of ['personal', 'envios', 'relevantes', 'mermas', 'gastos', 'envItems']) store.set(k, null);
+  Object.assign(S.t, { view: 'home', cd: null, cerrado: null, ultimo: null, envios: [], personal: [], relevantes: null, mermas: [], gastos: [], scan: null, rc: null, mer: null, gas: null, as: null, msg: '', qrMsg: null });
+}
+const guardarCola = () => store.set('queue', [...(S.t.otras || []), ...S.t.queue]);
 async function cargarTablet() {
-  S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', []); S.t.envios = store.get('envios', []); S.t.ultimo = store.get('ultimo', null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', []); S.t.gastos = store.get('gastos', []); S.t.gastosOk = store.get('gastosOk', false);
+  S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', null) || []; S.t.envios = store.get('envios', null) || []; S.t.ultimo = store.get('ultimo-' + S.t.suc, null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', null) || []; S.t.gastos = store.get('gastos', null) || []; S.t.gastosOk = store.get('gastosOk', false);
   render();
   try {
     const [prods, personal, envios, cierre] = await Promise.all([
@@ -2385,7 +2395,7 @@ async function cargarTablet() {
     S.t.envios = envios.filter(e => !pendientes.has(e.id));
     store.set('prods', prods); store.set('personal', S.t.personal); store.set('envios', S.t.envios);
     // Guarda qué productos trae cada envío (sin cantidades) para poder recibir aunque se vaya el internet
-    const cache = store.get('envItems', {}); const nuevo = {};
+    const cache = store.get('envItems', null) || {}; const nuevo = {};
     await Promise.all(S.t.envios.filter(e => !e.paquetes?.length).map(async e => {
       if (cache[e.id]) { nuevo[e.id] = cache[e.id]; return; }
       const r = await sb.rpc('envio_para_recibir', { p_codigo: e.codigo }); if (!r.error) nuevo[e.id] = (r.data || []).map(x => x.producto_id);
@@ -2446,8 +2456,8 @@ async function abrirRecepcion(codigo) {
   const e = S.t.envios.find(x => x.codigo === codigo);
   if (e?.paquetes?.length) { S.t.scan = { envio: e.id, scanned: [], damaged: [], msg: null }; S.t.view = 'scan'; render(); return; }
   let pids = null, err = '';
-  try { const r = await q(sb.rpc('envio_para_recibir', { p_codigo: codigo })); pids = r.map(x => x.producto_id); if (r[0]) { const c = store.get('envItems', {}); c[r[0].id] = pids; store.set('envItems', c); } if (!e && r[0]) S.t.envios.push({ id: r[0].id, codigo }); }
-  catch (x) { if (esRed(x) && e) pids = store.get('envItems', {})[e.id] || null; else err = errMsg(x); if (esRed(x)) S.t.online = false; }
+  try { const r = await q(sb.rpc('envio_para_recibir', { p_codigo: codigo })); pids = r.map(x => x.producto_id); if (r[0]) { const c = store.get('envItems', null) || {}; c[r[0].id] = pids; store.set('envItems', c); } if (!e && r[0]) S.t.envios.push({ id: r[0].id, codigo }); }
+  catch (x) { if (esRed(x) && e) pids = (store.get('envItems', null) || {})[e.id] || null; else err = errMsg(x); if (esRed(x)) S.t.online = false; }
   if (!pids) { S.t.qrMsg = { k: 'bad', t: h(err || 'Sin internet y este envío no estaba guardado en la tablet. Conéctese e intente de nuevo.') }; if (S.t.view !== 'qr') S.t.view = 'qr'; render(); return; }
   const id = e?.id || S.t.envios.find(x => x.codigo === codigo)?.id;
   S.t.qrMsg = null; S.t.rc = { envio: id, codigo, pids, cnt: {} }; S.t.view = 'rc'; render();
@@ -2554,7 +2564,7 @@ function tCierre() {
 
   if (cd.paso === 2) {
     const otros = S.t.prods.filter(x => !esMP(x) && !esLibre(x) && !prods.some(y => y.id === x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre));
-    const agregar = otros.length ? `<select id="cdagregar" class="vt-add" aria-label="Agregar otro producto"><option value="">+ Agregar otro producto que vendió…</option>${otros.map(x => `<option value="${x.id}">${h(x.nombre)}</option>`).join('')}</select>` : '';
+    const agregar = otros.length ? `<input id="cdagregar" class="vt-add" list="cd-otros" placeholder="+ Agregar otro producto…" autocomplete="off" aria-label="Agregar otro producto"><datalist id="cd-otros">${otros.map(x => `<option value="${h(x.nombre)}">`).join('')}</datalist>` : '';
     const lista = cd.buscar ? prods.filter(p => norm(p.nombre + ' ' + (cd.recetas?.[p.id] || '')).includes(norm(cd.buscar))) : prods;
     const grupos = S.cats.map(c => ({ c, ps: lista.filter(p => p.categoria_id === c.id) })).filter(g => g.ps.length);
     return top + `
@@ -2613,10 +2623,30 @@ function tMerma() {
 }
 
 /* ---------- foto de la cinta ---------- */
+// Cada línea leída se puede corregir: a qué producto va y cuántos. Lo vendido cambia al momento
+const cintaProds = () => S.t.prods.filter(p => !esMP(p) && !esLibre(p)).slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
+const cintaProd = pid => pid == null ? null : S.t.prods.find(p => p.id === pid && !esMP(p) && !esLibre(p)) || null;
+function buscarProdTablet(t) {
+  const n = norm(t).trim(); if (!n) return null; const ps = cintaProds(); const ig = ps.find(p => norm(p.nombre) === n); if (ig) return ig;
+  const parte = ps.filter(p => norm(p.nombre).includes(n)); return parte.length === 1 ? parte[0] : null;
+}
+const cintaFila = (x, i) => { const p = cintaProd(x.producto_id); return `<div class="cl-f${p ? ' ok' : ''}" data-clf="${i}"><span class="cl-t">${h(x.texto)}</span><input list="cl-prods" data-cl="p|${i}" value="${h(p?.nombre || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Producto para ${h(x.texto)}"><input data-cl="q|${i}" inputmode="numeric" value="${x.cantidad ?? ''}" placeholder="?" aria-label="Cantidad de ${h(x.texto)}"></div>`; };
+function cintaCambio(d, el) {
+  const cd = S.t.cd; const [c, i] = d.split('|'); const x = cd?.lectura?.items?.[+i]; if (!x) return;
+  const mueve = signo => { const p = cintaProd(x.producto_id); const n = +x.cantidad || 0; if (!p || x.cantidad == null) return;
+    cd.auto[p.id] = (cd.auto[p.id] || 0) + signo * n; const v = Math.max(0, vendido(cd, p.id) + signo * n); cd.vend[p.id] = v ? String(v) : '';
+    if (!cd.lectura.items.some(y => y.producto_id === p.id && y.cantidad != null && (signo > 0 || y !== x))) { delete cd.auto[p.id]; if (!v) delete cd.vend[p.id]; } };
+  if (c === 'q') { const v = el.value.replace(/\D/g, '').slice(0, 4); el.value = v; const n = v === '' ? null : +v; if (n === x.cantidad) return; mueve(-1); x.cantidad = n; x.manual = true; mueve(1); }
+  else { const p = buscarProdTablet(el.value);
+    if (!p && el.value.trim()) { toast('Elija un producto de la lista.'); el.value = cintaProd(x.producto_id)?.nombre || ''; return; }
+    if ((p?.id ?? null) === x.producto_id) { el.value = p?.nombre || ''; return; }
+    mueve(-1); x.producto_id = p ? p.id : null; x.manual = true; mueve(1); el.value = p?.nombre || ''; el.closest('.cl-f')?.classList.toggle('ok', !!p);
+    if (p && x.cantidad == null) el.parentNode.querySelector('[data-cl^="q|"]')?.focus(); }
+}
 function cintaBox(cd) {
   const L = cd.lectura; const fotos = cd.fotosLocal || [];
-  const sinProducto = (L?.items || []).filter(i => i.producto_id == null);
-  const conProducto = (L?.items || []).filter(i => i.producto_id != null);
+  const lineas = (L?.items || []).map((x, i) => ({ x, i })); const con = ({ x }) => cintaProd(x.producto_id);
+  const sinProducto = lineas.filter(l => !con(l)), conProducto = lineas.filter(con);
   const fechaMal = L?.fecha && L.fecha !== hoy();
   return `<div class="panel stack cinta-box">
    <div class="row" style="justify-content:space-between;align-items:flex-start"><div><h3>Cinta de la caja</h3>${DEMO ? '' : '<span class="muted small">Tome foto del <b>cierre de día</b> y del <b>reporte de ventas de items</b>. Si la cinta es larga, tome varias fotos. Es opcional: también puede anotar todo a mano.</span>'}</div>
@@ -2630,8 +2660,10 @@ function cintaBox(cd) {
      ${!L.legible ? '<div class="err">No se pudo leer la cinta. Tome la foto más de cerca, con buena luz, o anote los datos a mano.</div>' : ''}
      ${fechaMal ? `<div class="err">Ojo: la cinta es del ${h(L.fecha.split('-').reverse().join('/'))}, no de hoy.</div>` : ''}
      <div class="row" style="gap:18px">${L.total != null ? `<span>Total de la cinta: <b>$${(+L.total).toFixed(2)}</b></span>` : ''}${(L.pagos || []).map(p => `<span class="muted small">${h(p.forma)}: ${p.monto != null ? '$' + (+p.monto).toFixed(2) : '?'}</span>`).join('')}</div>
-     ${conProducto.length ? `<div class="flash ok">Se llenaron <b>${Object.keys(cd.auto || {}).length}</b> productos con lo vendido según la cinta. Revíselos abajo y corrija si algo no cuadra.</div>` : ''}
-     ${sinProducto.length ? `<details><summary class="small">${sinProducto.length} artículos de la cinta no son de inventario (comida del menú, etc.)</summary><div class="small muted" style="margin-top:6px">${sinProducto.map(i => h(i.texto) + (i.cantidad != null ? ' (' + i.cantidad + ')' : '')).join(' · ')}</div></details>` : ''}
+     ${lineas.length ? `<div class="cl" id="cintalineas">
+       ${sinProducto.length ? `<div class="cl-h"><b>Sin reconocer</b><span class="muted small">${sinProducto.length}</span></div><div class="cl-l">${sinProducto.map(({ x, i }) => cintaFila(x, i)).join('')}</div>` : ''}
+       ${conProducto.length ? `<details ${sinProducto.length ? '' : 'open'}><summary class="cl-h"><b>Reconocidos</b><span class="muted small">${conProducto.length}</span></summary><div class="cl-l">${conProducto.map(({ x, i }) => cintaFila(x, i)).join('')}</div></details>` : ''}
+       <datalist id="cl-prods">${cintaProds().map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist></div>` : ''}
      ${(L.anulados || []).length ? `<span class="small muted">Anulados: ${L.anulados.map(a => h(a.producto) + (a.cantidad ? ' (' + a.cantidad + ')' : '')).join(', ')}</span>` : ''}
      ${L.observaciones ? `<span class="small muted">Nota de la lectura: ${notaCorta(L.observaciones)}</span>` : ''}
      <div><button class="btn" data-act="cintaOtra">Tomar otra foto y volver a leer</button></div></div>` : ''}
@@ -2678,16 +2710,17 @@ function tablet() {
 function renderNet() { const n = $('net'); if (!n) return; n.className = 'net' + (S.t.online ? '' : ' off'); n.innerHTML = `<i></i>${S.t.online ? (S.t.syncing ? 'Enviando…' : 'En línea') : 'Sin internet'}${S.t.queue.length ? ` · ${S.t.queue.length} en espera` : ''}`; }
 
 /* ---------- cola sin internet ---------- */
-function encolar(item) { S.t.queue.push(item); store.set('queue', S.t.queue); }
+function encolar(item) { item.suc = S.t.suc; S.t.queue.push(item); guardarCola(); }
 async function ejecutar(item) { if (item.tipo === 'as') await subirFotoAsis(item); if (item.tipo === 'gas') await subirFotoGasto(item); return rpcConPagos(item.rpc, item.args); }
 async function flushQueue() {
   if (S.mode !== 'tablet' || S.t.syncing || !S.t.queue.length) return;
   S.t.syncing = true; renderNet(); let enviados = 0;
   for (const item of [...S.t.queue]) {
+    if (S.mode !== 'tablet' || item.suc !== S.t.suc) break;
     try { await ejecutar(item); S.t.queue = S.t.queue.filter(x => x !== item); enviados++; }
     catch (e) { if (esRed(e)) { S.t.online = false; break; } item.error = errMsg(e); }
   }
-  store.set('queue', S.t.queue); S.t.syncing = false;
+  guardarCola(); S.t.syncing = false;
   if (enviados) { toast(`Se enviaron ${enviados} registro(s) a oficina central`); cargarTablet(); } else if (S.t.view === 'home') render(); else renderNet();
 }
 
@@ -3257,11 +3290,11 @@ document.addEventListener('click', async ev => {
       case 'cdBack': S.t.cd.confirm = false; break;
       case 'approveCd': { const cd = S.t.cd;
         const items = () => [...new Set([...ordenCierre().map(p => p.id), ...Object.keys(cd.vend).map(Number)])].map(pid => ({ producto_id: pid, vendidos: vendido(cd, pid) }));
-        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pcob: (cd.pcob || []).map(x => ({ ...x })) }; store.set('ultimo', S.t.ultimo); };
+        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pcob: (cd.pcob || []).map(x => ({ ...x })) }; store.set('ultimo-' + S.t.suc, S.t.ultimo); };
         if (cd.correccion) {
           pedirFirma('Guardar corrección', async m => {
             const enCola = S.t.queue.find(x => x.tipo === 'cd' && x.args.p_client === cd.client);
-            if (enCola) { enCola.args.p_items = items(); enCola.args.p_cinta = +cd.cinta || 0; enCola.args.p_pagos = pagosCd(cd); store.set('queue', S.t.queue); toast('Corrección guardada. Se enviará junto con el cierre.'); }
+            if (enCola) { enCola.args.p_items = items(); enCola.args.p_cinta = +cd.cinta || 0; enCola.args.p_pagos = pagosCd(cd); guardarCola(); toast('Corrección guardada. Se enviará junto con el cierre.'); }
             else {
               const item = { tipo: 'cc', rpc: 'corregir_cierre', args: { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_pagos: pagosCd(cd), p_en: new Date().toISOString() } };
               try { await rpcConPagos('corregir_cierre', { p_client: cd.client, p_firma: m.user, p_pin: m.pin, p_cinta: +cd.cinta || 0, p_items: items(), p_pagos: pagosCd(cd) }); toast('Corrección guardada. Oficina central ya la ve.'); }
@@ -3335,7 +3368,8 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); const v = ev.target.value.replace(/\D/g, ''); ev.target.value = v; const o = pedidoDe(S.dist.fecha, su); if (v === '' || +v === 0) delete o[pid]; else o[pid] = +v; refrescarTotalesPedido(su, pid); return; }
   const k = ev.target.dataset.key; if (!k || k === 'planAdd') return; let v = ev.target.value; if (ev.target.inputMode === 'numeric') { v = v.replace(/\D/g, ''); ev.target.value = v; } setKey(k, v); if (k !== 'pk.n' && !k.startsWith('visit.counts') && !k.startsWith('plan.')) despues(k); });
 document.addEventListener('change', async ev => {
-  if (ev.target.id === 'cdagregar') { const pid = +ev.target.value; if (!pid) return; const cd = S.t.cd; (cd.extra ||= []).push(pid);
+  if (ev.target.dataset?.cl && S.mode === 'tablet') { cintaCambio(ev.target.dataset.cl, ev.target); return; }
+  if (ev.target.id === 'cdagregar') { if (!ev.target.value.trim()) return; const pid = buscarProdTablet(ev.target.value)?.id; if (!pid) { toast('Elija un producto de la lista.'); return; } const cd = S.t.cd; (cd.extra ||= []).push(pid);
     cd.vend[pid] ??= ''; cd.buscar = ''; render(); const inp = document.querySelector(`[data-vend="${pid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); } return; }
   if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
