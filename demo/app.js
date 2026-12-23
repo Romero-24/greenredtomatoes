@@ -208,7 +208,7 @@ async function cargarOficina() {
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
-    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt] = await Promise.all([
+    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt, negOk] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(todasFilas(() => sb.rpc('existencias').neq('cantidad', 0)).then(data => ({ data }), error => ({ error }))),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
@@ -217,7 +217,9 @@ async function cargarOficina() {
       opc(sb.from('proveedor_productos').select('proveedor_id,producto_id')),
       opc(sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).limit(300)),
       opc(sb.from('cierres').select('sucursal_id,fecha,pago_efectivo,pago_tarjeta,pago_por_cobrar').order('fecha', { ascending: false }).limit(200)),
+      opc(sb.rpc('bodega_en_negativo')),
     ]);
+    S.negOk = negOk === true; // SQL 44: se despacha aunque la bodega quede en negativo
     S.pagUlt = {}; for (const c of pagUlt || []) S.pagUlt[c.sucursal_id] ??= c;
     S.facturas = facts || []; S.facturasOk = !!facts;
     S.pp = provProd || []; S.ppOk = !!provProd;
@@ -1480,9 +1482,10 @@ function pasos(actual, F) {
     ['envios', 'irEnvios', 'Enviar y recibir', envs.length ? `${salieron} salieron · ${recibidos} recibidos` : 'Nada armado todavía']];
   return `<nav class="flujo" aria-label="Pasos del ${fFecha(F)}">${P.map(([v, act, t, d], i) => `<button class="fpaso${v === actual ? ' on' : ''}" data-act="${act}" data-v="${F}"${v === actual ? ' aria-current="step"' : ''}><span class="pn">${i + 1}</span><span class="pt"><b>${t}</b><small>${d}</small></span></button>`).join('<span class="fflecha" aria-hidden="true">→</span>')}</nav>`;
 }
-const avisoExcesos = F => { const ex = excesosBodega(F); return ex.length ? `<div class="err"><b>No alcanza en bodega</b> para el ${fFecha(F)}: ${ex.map(x => `${h(S.P[x.pid]?.nombre)} (faltan ${x.falta})`).join(', ')}. Baje las cantidades o registre el ingreso a bodega antes de mandar a armar.</div>` : ''; };
+const avisoNeg = l => `<div class="note small"><b class="warn">Bodega quedará en negativo:</b> ${l.join(', ')}. Registre el ingreso después.</div>`;
+const avisoExcesos = F => { const ex = excesosBodega(F); if (S.negOk && ex.length) return avisoNeg(ex.map(x => `${h(S.P[x.pid]?.nombre)} (−${x.falta})`)); return ex.length ? `<div class="err"><b>No alcanza en bodega</b> para el ${fFecha(F)}: ${ex.map(x => `${h(S.P[x.pid]?.nombre)} (faltan ${x.falta})`).join(', ')}. Baje las cantidades o registre el ingreso a bodega antes de mandar a armar.</div>` : ''; };
 const porMandar = F => S.suc.filter(x => pedidoUnidades(F, x.id) > 0 && !listoDe(F, x.id) && !envioDe(x.id, F));
-const botonListo = F => { const n = excesosBodega(F).length ? 0 : porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
+const botonListo = F => { const n = !S.negOk && excesosBodega(F).length ? 0 : porMandar(F).length; return `<button class="btn primary" data-act="dListoTodas" id="btnListo" ${n ? '' : 'disabled'}>Listo, mandar a armar${n ? ' (' + n + (n === 1 ? ' sucursal)' : ' sucursales)') : ''}</button>`; };
 // En distribución, un producto con varios proveedores sale solo en el que lo trajo de último
 const provDist = id => provProds(id).filter(p => { const u = S.ultProv?.[p.id]; return u == null || u === +id || !S.pp.some(x => x.proveedor_id === u && x.producto_id === p.id); });
 const provsConBodega = F => S.provs.filter(v => provDist(v.id).some(p => !esCocina(p.id) && camTotalDia(F, p.id) > 0) || +S.dist.prov === v.id).sort((a, b) => a.nombre.localeCompare(b.nombre));
@@ -1558,10 +1561,10 @@ function cardsArmar(F) {
     const hechos = ped.filter(([pid]) => chk[pid]).length; const abierta = S.arm.abierta === K;
     const total = sum(ped.map(([pid]) => +qty[pid] || 0));
     const noAlcanza = ped.filter(([pid, n]) => !esCocina(pid) && (S.stock[pid]?.sueltas ?? 0) < n).map(([pid]) => `${h(S.P[pid]?.nombre)} (hay ${Math.max(0, S.stock[pid]?.sueltas ?? 0)})`);
-    const avisoBod = noAlcanza.length ? `<div class="err small" style="margin-top:8px">No alcanza en bodega: ${noAlcanza.join(', ')}. Registre el ingreso o pida que corrijan la distribución.</div>` : '';
+    const avisoBod = noAlcanza.length && S.negOk ? avisoNeg(noAlcanza) : noAlcanza.length ? `<div class="err small" style="margin-top:8px">No alcanza en bodega: ${noAlcanza.join(', ')}. Registre el ingreso o pida que corrijan la distribución.</div>` : '';
     if (!abierta) return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b><div><span class="pill neutral">Por armar</span> <span class="muted small">${ped.length} productos · ${total} unidades${hechos ? ' · ' + hechos + ' marcados' : ''}</span></div></div><div class="row"><button class="btn primary" data-act="armAbrir" data-v="${K}">Armar</button></div></div>${avisoBod}</div>`;
     const filas = ped.map(([pid, n]) => { const p = S.P[pid]; const bod = S.stock[pid]?.sueltas ?? 0; const poco = p?.categoria_id !== 'coc' && bod < (+qty[pid] || 0);
-      return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${K}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ' <span class="neg small">no alcanza</span>' : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${K}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
+      return `<div class="arm-row ${chk[pid] ? 'on' : ''}"><label class="arm-chk"><input type="checkbox" data-armchk="${K}|${pid}" ${chk[pid] ? 'checked' : ''}><span class="nm">${h(p?.nombre)}${p?.categoria_id === 'coc' ? ' <span class="muted small">cocina</span>' : ''}<br><span class="muted small">Pidieron ${n}${p?.categoria_id === 'coc' ? '' : ' · en bodega ' + bod}</span>${poco ? ` <span class="${S.negOk ? 'warn' : 'neg'} small">${S.negOk ? 'quedará en negativo' : 'no alcanza'}</span>` : ''}</span></label><input class="pack-in arm-q" data-key="arm.qty.${K}.${pid}" inputmode="numeric" value="${h(qty[pid])}" aria-label="Cantidad de ${h(p?.nombre)} que va"></div>`; }).join('');
     return `<div class="desp-card arm-open"><div class="desp-head"><div><b class="desp-suc">${h(s.nombre)}</b></div><div class="row"><button class="btn" data-act="armCerrar">Cerrar</button></div></div>
       <div class="arm-list">${filas}</div>
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:12px"><span class="muted"><b>${hechos} de ${ped.length}</b> marcados · <span id="armtot-${K}">${total} unidades</span></span><button class="btn primary" data-act="armListo" data-v="${K}" ${hechos === ped.length && ped.length ? '' : 'disabled'}>${hechos === ped.length ? 'Envío armado' : 'Marque todos los productos'}</button></div></div>`;
@@ -1810,7 +1813,7 @@ function envioCard(e) {
 }
 // Envío extra (emergencia): se arma aquí aunque la sucursal ya tenga su envío del día
 const extExceso = () => Object.entries(S.ext.qty).filter(([pid, n]) => +n > 0 && !esCocina(+pid) && +n > (S.stock[pid]?.sueltas ?? 0)).map(([pid]) => +pid);
-function extBoton() { const X = S.ext; const n = Object.values(X.qty).filter(v => +v > 0).length; const ex = extExceso().length;
+function extBoton() { const X = S.ext; const n = Object.values(X.qty).filter(v => +v > 0).length; const ex = S.negOk ? 0 : extExceso().length;
   const ok = n && X.suc && (X.motivo || '').trim().length >= 3 && !ex;
   return `<button class="btn primary" id="extbtn" data-act="extArmar" ${ok ? '' : 'disabled'}>${!n ? 'Agregue productos' : ex ? 'No alcanza en bodega' : !X.suc ? 'Elija la sucursal' : (X.motivo || '').trim().length < 3 ? 'Escriba el motivo' : 'Armar envío extra (' + n + (n === 1 ? ' producto)' : ' productos)')}</button>`; }
 const extFila = p => { const v = S.ext.qty[p.id] ?? ''; const bod = S.stock[p.id]?.sueltas ?? 0; const coc = esCocina(p.id);
@@ -1830,7 +1833,7 @@ function panelExtra(F) {
    <div id="extaviso">${extAviso()}</div>
    <div class="row" style="justify-content:flex-end">${extBoton()}</div></section>`;
 }
-const extAviso = () => { const ex = extExceso(); return ex.length ? `<div class="err small">No alcanza en bodega: ${ex.map(pid => `${h(S.P[pid]?.nombre)} (hay ${Math.max(0, S.stock[pid]?.sueltas ?? 0)})`).join(', ')}. Registre primero el ingreso a bodega.</div>` : ''; };
+const extAviso = () => { const ex = extExceso(); if (S.negOk && ex.length) return avisoNeg(ex.map(pid => `${h(S.P[pid]?.nombre)} (hay ${S.stock[pid]?.sueltas ?? 0})`)); return ex.length ? `<div class="err small">No alcanza en bodega: ${ex.map(pid => `${h(S.P[pid]?.nombre)} (hay ${Math.max(0, S.stock[pid]?.sueltas ?? 0)})`).join(', ')}. Registre primero el ingreso a bodega.</div>` : ''; };
 function vEnvios() {
   const F = S.envF || hoy();
   const delDia = S.envios.filter(e => e.fecha === F);
@@ -3232,7 +3235,7 @@ document.addEventListener('click', async ev => {
       case 'dMas': case 'dMenos': { const F = S.dist.fecha, pid = b.dataset.p ? +b.dataset.p : S.dist.prod; if (pid == null || (F < hoy() && !DIST_EDITABLE) || !puedeDistribuir()) return;
         if (DIST_EDITABLE ? (!envioDe(v, F) && S.listaOk && listoDe(F, v)) : (envioDe(v, F) || (S.listaOk && listoDe(F, v)))) return;
         const o = pedidoDe(F, v); const nv = (+o[pid] || 0) + (a === 'dMas' ? 1 : -1); if (nv < 0) return;
-        if (a === 'dMas' && !esCocina(pid) && (F >= hoy() || DIST_EDITABLE) && nv > libreBodega(pid, F, v)) { sacudirCamion(v); toast('Ya no queda ' + h(S.P[pid]?.nombre) + ' libre en bodega.'); return; }
+        if (a === 'dMas' && !S.negOk && !esCocina(pid) && (F >= hoy() || DIST_EDITABLE) && nv > libreBodega(pid, F, v)) { sacudirCamion(v); toast('Ya no queda ' + h(S.P[pid]?.nombre) + ' libre en bodega.'); return; }
         if (nv) o[pid] = nv; else delete o[pid];
         const inp = document.querySelector(`[data-ped="${v}|${pid}"]`); if (inp) inp.value = nv || '';
         refrescarTotalesPedido(v, pid); if (a === 'dMas') { cargaCamion(v); const c = b.closest('.paso-n'); if (c && camMover()) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], { duration: 220 }); } guardarLuego(F, v, pid); return; }
@@ -3268,7 +3271,7 @@ document.addEventListener('click', async ev => {
       case 'dMandar': { const F = S.dist.fecha;
         if (!S.listaOk) { toast('Falta correr el SQL 16 en Supabase.'); return; }
         const yaLista = S.borrOk && listoDe(F, v);
-        const falta = yaLista ? [] : Object.entries(S.pedidos[F]?.[v] || {}).filter(([pid, n]) => !esCocina(+pid) && +n > libreBodega(+pid, F, v)).map(([pid]) => h(S.P[pid]?.nombre));
+        const falta = yaLista || S.negOk ? [] : Object.entries(S.pedidos[F]?.[v] || {}).filter(([pid, n]) => !esCocina(+pid) && +n > libreBodega(+pid, F, v)).map(([pid]) => h(S.P[pid]?.nombre));
         if (falta.length) { sacudirCamion(v); toast('No alcanza en bodega: ' + falta.join(', ') + '.'); return; }
         if (!pedidoUnidades(F, v) && !yaLista) return;
         const t = $(`camt-${v}`); if (t && camMover()) { t.classList.add('va'); await new Promise(r => setTimeout(r, 850)); }
