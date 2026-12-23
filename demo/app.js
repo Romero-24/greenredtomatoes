@@ -74,6 +74,7 @@ const ICON = {
   qr: NI('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>'),
 };
 ICON.miasis = ICON.asistencia;
+ICON.metas = NI('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>');
 ICON.recetas = NI('<path d="M6 3h11a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 8h7M8 12h7M8 16h4"/>');
 const NAV = {
   duena: [['General', [['resumen', 'Resumen'], ['metricas', 'Métricas'], ['pagos', 'Pagos']]], ['Compras', [['compras', 'Pedidos a proveedor'], ['ingreso', 'Ingreso a bodega'], ['facturas', 'Facturas']]],
@@ -106,6 +107,7 @@ const S = {
   ing: { prov: null, qty: {}, cat: 'prov' }, pk: { pid: null, n: 1, last: [] }, env: { suc: 'soho', codes: [], scan: '' },
   compras: [], oc: { prov: null, esperada: '', nota: '', qty: {}, provDe: {}, cat: 'beb', buscar: '', sel: null, pbus: '', otros: false }, pp: [], ppOk: false, ppVer: null, ppBuscar: '', ocAbierta: null,
   arm: { fecha: null, abierta: null, qty: {}, chk: {} }, envF: null, pedCargados: {},
+  metas: { lunes: null, data: null, cargando: false, err: '', errG: '', busy: false, vals: {} }, metasOk: false,
   met: { dias: 30, cargando: false, data: null, err: '', charts: [] },
   mer: { tab: 'pend', dias: 30, suc: '', pend: null, hist: null, cargando: false, err: '' }, merPend: 0, pag: { per: '7', datos: null, cargando: false, err: '', ver: 'pend' }, ext: { abierto: false, suc: '', buscar: '', qty: {}, motivo: '' }, inv: { suc: null, buscar: '', vals: {}, motivo: '', todos: false },
   planEdit: null, visit: null, dist: { tab: 'pedido', fecha: null, cat: 'coc', suc: null, vista: 'camiones', prod: null, ver: null }, pedidos: {}, recetas: {}, listos: {}, listaOk: false, exist: {}, ultCierre: {}, newItem: '', np: { name: '', cat: 'beb', cost: '', pack: '' }, pf: 'todos',
@@ -208,7 +210,7 @@ async function cargarOficina() {
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
-    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt, negOk] = await Promise.all([
+    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt, negOk, metOk] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(todasFilas(() => sb.rpc('existencias').neq('cantidad', 0)).then(data => ({ data }), error => ({ error }))),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
@@ -218,7 +220,9 @@ async function cargarOficina() {
       opc(sb.from('gastos_sucursal').select('*').order('id', { ascending: false }).limit(300)),
       opc(sb.from('cierres').select('sucursal_id,fecha,pago_efectivo,pago_tarjeta,pago_por_cobrar').order('fecha', { ascending: false }).limit(200)),
       opc(sb.rpc('bodega_en_negativo')),
+      isOwner() ? opc(sb.from('metas_venta').select('desde').limit(1)) : null,
     ]);
+    S.metasOk = !!metOk; // SQL 45
     S.negOk = negOk === true; // SQL 44: se despacha aunque la bodega quede en negativo
     S.pagUlt = {}; for (const c of pagUlt || []) S.pagUlt[c.sucursal_id] ??= c;
     S.facturas = facts || []; S.facturasOk = !!facts;
@@ -2236,6 +2240,73 @@ function vAsistencia() {
   </tbody></table></div></section>`}`;
 }
 
+/* =================== METAS DE VENTA (solo la dueña, SQL 45) =================== */
+// "1,500.50", "$1500" o "1500,5" → número; vacío → null; si no se entiende → NaN
+const numMeta = v => { let s = String(v ?? '').replace(/[$\s]/g, ''); if (!s) return null; s = /,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); return /^\d+(\.\d+)?$/.test(s) ? Math.round(+s * 100) / 100 : NaN; };
+async function cargarMetas() {
+  const M = S.metas; M.cargando = true; M.err = ''; const lun = M.lunes ||= lunesDe(hoy());
+  try {
+    const [cierres, metas] = await Promise.all([
+      todasFilas(() => sb.from('cierres').select('sucursal_id,fecha,cinta_total').gte('fecha', addDays(lun, -35)).lte('fecha', addDays(lun, 6)).order('fecha').order('sucursal_id')),
+      todasFilas(() => sb.from('metas_venta').select('sucursal_id,desde,diaria,semanal').lte('desde', addDays(lun, 6)).order('desde').order('sucursal_id'))]);
+    if (M.lunes !== lun) return cargarMetas();
+    M.data = { cierres, metas };
+  } catch (e) { M.err = errMsg(e); M.data = null; }
+  M.cargando = false; if (S.view === 'metas') render();
+}
+// Meta vigente de una sucursal en la semana que empieza ese lunes (la última que se puso hasta entonces)
+const metaDe = (suc, lun) => (S.metas.data?.metas || []).filter(m => m.sucursal_id === suc && m.desde <= lun).at(-1) || {};
+// Venta y cumplimiento de una sucursal en una semana. Los días sin cierre no cuentan como fallados.
+function semanaMeta(suc, lun) {
+  const m = metaDe(suc, lun), fin = addDays(lun, 6); const cs = S.metas.data.cierres.filter(c => c.sucursal_id === suc && c.fecha >= lun && c.fecha <= fin && c.cinta_total != null);
+  const dias = Object.fromEntries(cs.map(c => [c.fecha, +c.cinta_total])); const venta = sum(Object.values(dias));
+  return { dia: +m.diaria || 0, sem: +m.semanal || 0, dias, venta, conCierre: cs.length, cumplidos: m.diaria ? cs.filter(c => +c.cinta_total >= +m.diaria).length : 0 };
+}
+const metaPct = (v, m) => Math.floor(v / m * 100 + 1e-9);
+const metaTono = (v, m, cerrada) => v >= m ? 'pos' : cerrada ? 'neg' : '';
+const metaBarra = (v, m, cerrada) => m ? `<div class="meta-bar" role="img" aria-label="${metaPct(v, m)}% de la meta"><i class="${metaTono(v, m, cerrada)}" style="width:${Math.min(100, v / m * 100)}%"></i></div>` : '';
+function vMetas() {
+  const M = S.metas; const act = lunesDe(hoy()); const lun = M.lunes ||= act; const fin = addDays(lun, 6);
+  if (!M.data && !M.cargando && !M.err) { M.cargando = true; setTimeout(cargarMetas); }
+  const top = head('General', 'Metas', '', `<div class="row meta-sem"><button class="btn" data-act="metaSem" data-v="-7" aria-label="Semana anterior">←</button><b>${lun === act ? 'Esta semana' : lun === addDays(act, 7) ? 'Próxima semana' : 'Semana'} · ${fFecha(lun)} al ${fFecha(fin)}</b><button class="btn" data-act="metaSem" data-v="7" aria-label="Semana siguiente" ${lun >= addDays(act, 28) ? 'disabled' : ''}>→</button></div>`);
+  if (M.err) return top + `<div class="err">No se pudo cargar: ${h(M.err)}</div>`;
+  if (!M.data) return top + '<div class="note">Cargando…</div>';
+  const cerrada = lun < act, futura = lun > act; const R = S.suc.map(s => ({ s, ...semanaMeta(s.id, lun) }));
+  const conSem = R.filter(r => r.sem), meta = sum(conSem.map(r => r.sem)), vMeta = sum(conSem.map(r => r.venta)), venta = sum(R.map(r => r.venta));
+  const conDia = R.filter(r => r.dia), cumpl = sum(conDia.map(r => r.cumplidos)), cierres = sum(conDia.map(r => r.conCierre)); const falta = meta - vMeta;
+  const val = (r, k) => M.vals[r.s.id]?.[k] ?? (r[k] ? String(r[k]) : '');
+  const inp = (r, k, t) => cerrada ? (r[k] ? money(r[k]) : '<span class="muted">—</span>') : `<input class="meta-in num" data-key="metas.vals.${r.s.id}.${k}" inputmode="decimal" value="${h(val(r, k))}" placeholder="$" aria-label="Meta ${t} de ${h(r.s.nombre)}">`;
+  const kpis = futura ? '' : `<div class="kpis">
+   <div class="kpi"><span class="muted">Vendido en la semana</span><b class="num">${money(venta)}</b>${meta ? metaBarra(vMeta, meta, cerrada) + `<span class="muted">${metaPct(vMeta, meta)}% de ${money(meta)}</span>` : '<span class="muted">sin meta semanal</span>'}</div>
+   ${meta ? `<div class="kpi ${falta > 0 && cerrada ? 'bad' : ''}"><span class="muted">${falta > 0 ? 'Falta para la meta' : 'Arriba de la meta'}</span><b class="num">${money(Math.abs(falta))}</b><span class="muted">${conSem.filter(r => r.venta >= r.sem).length} de ${conSem.length} sucursales cumplieron</span></div>` : ''}
+   ${conDia.length ? `<div class="kpi"><span class="muted">Días cumplidos</span><b class="num">${cumpl} / ${cierres}</b><span class="muted">cierres que llegaron a su meta diaria</span></div>` : ''}</div>`;
+  const metas = `<section class="panel stack"><div class="panel-h"><h2>Metas por sucursal</h2></div>
+   <div class="tbl-wrap"><table class="meta-t"><thead><tr><th>Sucursal</th><th class="r">Meta diaria</th><th class="r">Meta semanal</th>${futura ? '' : '<th class="r">Vendido</th><th>Avance de la semana</th>'}</tr></thead><tbody>
+   ${R.map(r => `<tr><td><span class="met-dot" style="background:${colorSuc(r.s.id)}"></span><b>${h(r.s.nombre)}</b></td><td class="r">${inp(r, 'dia', 'diaria')}</td><td class="r">${inp(r, 'sem', 'semanal')}</td>${futura ? '' : `<td class="r num">${money(r.venta)}</td><td>${r.sem ? `${metaBarra(r.venta, r.sem, cerrada)}<span class="small ${metaTono(r.venta, r.sem, cerrada)}">${metaPct(r.venta, r.sem)}%${r.venta >= r.sem ? ' · cumplida' : ' · faltan ' + money(r.sem - r.venta)}</span>` : '<span class="muted small">Sin meta</span>'}</td>`}</tr>`).join('')}</tbody></table></div>
+   ${cerrada ? '' : `${M.errG ? `<div class="err">${h(M.errG)}</div>` : ''}<div class="row" style="justify-content:space-between"><span class="muted small">Quedan así cada semana hasta que las cambie.</span><button class="btn primary" data-act="metaGuardar" ${M.busy ? 'disabled' : ''}>${M.busy ? 'Guardando…' : 'Guardar metas'}</button></div>`}</section>`;
+  const D7 = [0, 1, 2, 3, 4, 5, 6].map(i => addDays(lun, i));
+  const porDia = futura || !R.some(r => r.conCierre) ? '' : `<section class="panel"><div class="panel-h"><h2>Día por día</h2></div><div class="tbl-wrap"><table><thead><tr><th>Sucursal</th>${D7.map(d => `<th class="r">${fFecha(d).split(' ').slice(0, 2).join(' ')}</th>`).join('')}<th class="r">Cumplidos</th></tr></thead><tbody>
+   ${R.map(r => `<tr><td><b>${h(r.s.nombre)}</b></td>${D7.map(d => { const v = r.dias[d]; return `<td class="r num">${v === undefined ? '<span class="muted">—</span>' : `<span class="${r.dia ? metaTono(v, r.dia, true) : ''}">${money(v)}</span>${r.dia ? `<br><span class="muted small">${metaPct(v, r.dia)}%</span>` : ''}`}</td>`; }).join('')}<td class="r">${r.dia && r.conCierre ? `${r.cumplidos} de ${r.conCierre}` : '<span class="muted">—</span>'}</td></tr>`).join('')}</tbody></table></div></section>`;
+  const L6 = [-35, -28, -21, -14, -7, 0].map(n => addDays(lun, n)).filter(l => l <= act); const H = L6.map(l => S.suc.map(s => semanaMeta(s.id, l)));
+  const celda = (v, m, l) => m ? `<span class="${metaTono(v, m, l < act)}">${metaPct(v, m)}%</span><br><span class="muted small">${money(v)}</span>` : v ? `<span class="muted small">${money(v)}</span>` : '<span class="muted">—</span>';
+  const hist = !H.some(x => x.some(y => y.venta)) ? '' : `<section class="panel"><div class="panel-h"><h2>Cumplimiento por semana</h2></div><div class="tbl-wrap"><table><thead><tr><th>Sucursal</th>${L6.map(l => `<th class="r">${l === act ? 'Esta semana' : fFecha(l).split(' ').slice(1).join(' ')}</th>`).join('')}</tr></thead><tbody>
+   ${S.suc.map((s, i) => `<tr><td><b>${h(s.nombre)}</b></td>${L6.map((l, j) => `<td class="r num">${celda(H[j][i].venta, H[j][i].sem, l)}</td>`).join('')}</tr>`).join('')}
+   <tr class="sub"><td>Total</td>${L6.map((l, j) => { const c = H[j].filter(x => x.sem); return `<td class="r num">${c.length ? celda(sum(c.map(x => x.venta)), sum(c.map(x => x.sem)), l) : celda(sum(H[j].map(x => x.venta)), 0, l)}</td>`; }).join('')}</tr></tbody></table></div></section>`;
+  return top + kpis + metas + porDia + hist;
+}
+async function guardarMetas() {
+  const M = S.metas; if (M.busy || !M.data) return; const lun = M.lunes; M.errG = ''; const out = [];
+  for (const s of S.suc) { const e = M.vals[s.id]; if (!e) continue; const a = metaDe(s.id, lun);
+    const dia = e.dia === undefined ? +a.diaria || null : numMeta(e.dia), sem = e.sem === undefined ? +a.semanal || null : numMeta(e.sem);
+    if (Number.isNaN(dia) || Number.isNaN(sem)) { M.errG = `Revise la meta de ${s.nombre}: escriba solo el monto, por ejemplo 1500.`; render(); return; }
+    if ((dia || 0) !== (+a.diaria || 0) || (sem || 0) !== (+a.semanal || 0)) out.push({ sucursal_id: s.id, diaria: dia, semanal: sem }); }
+  if (!out.length) { M.vals = {}; toast('No hay cambios.'); render(); return; }
+  M.busy = true; render();
+  try { await rpc('guardar_metas', { p_lunes: lun, p_metas: out }); M.vals = {}; toast('Metas guardadas'); await cargarMetas(); }
+  catch (e) { M.errG = errMsg(e); }
+  M.busy = false; render();
+}
+
 /* =================== MÉTRICAS (solo la dueña) =================== */
 const CHART_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';
 async function cargarMetricas() {
@@ -2345,8 +2416,9 @@ function mostrarCredenciales(titulo, nombre, codigo, pin) {
 }
 
 function office() {
-  const views = { recetas: vRecetas, miasis: vMiAsis, mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
+  const views = { metas: vMetas, recetas: vRecetas, miasis: vMiAsis, mermas: vMermas, invsuc: vInvSuc, cierres: vCierres, resumen: vResumen, metricas: vMetricas, compras: vCompras, ingreso: vIngreso, facturas: vFacturas, pagos: vPagos, armado: vArmado, distribucion: vDistrib, envios: vEnvios, supervision: vSuper, semana: vSemana, productos: vProductos, proveedores: vProveedores, equipo: vEquipo, asistencia: vAsistencia };
   let groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol];
+  if (isOwner() && S.metasOk) groups = groups.map(([t, l]) => t === 'General' ? [t, l.flatMap(x => x[0] === 'metricas' ? [['metas', 'Metas'], x] : [x])] : [t, l]);
   if (S.perfil.rol === 'duena' && S.recOk) groups = groups.map(([t, l]) => t === 'Administración' ? [t, l.flatMap(x => x[0] === 'productos' ? [x, ['recetas', 'Recetas']] : [x])] : [t, l]);
   // Ángel tiene permisos de dueña, pero también marca su entrada y salida
   if (S.perfil.rol === 'duena' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = groups.map(([t, l]) => t === 'Personal' ? [t, [...l, ['miasis', 'Mi asistencia']]] : [t, l]); if (!views[S.view]) S.view = groups[0][1][0][0];
@@ -3092,7 +3164,9 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': if (v === 'recetas') S.rec = null; S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'view': if (v === 'recetas') S.rec = null; S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metas') Object.assign(S.metas, { lunes: null, data: null, err: '', errG: '', vals: {} }); if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'metaSem': Object.assign(S.metas, { lunes: addDays(S.metas.lunes || lunesDe(hoy()), +v), data: null, err: '', errG: '', vals: {} }); break;
+      case 'metaGuardar': await guardarMetas(); return;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
       case 'ingcat': S.ing.cat = v; S.ing.buscar = ''; break;
       case 'listaPoner': listaPoner(); return;

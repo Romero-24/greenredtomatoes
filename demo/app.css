@@ -545,3 +545,11 @@ input.vt-add{width:100%;padding:0 16px}
 .kpi-det div{display:flex;justify-content:space-between;gap:10px}
 .kpi-det dt{color:var(--muted)}
 .kpi-det dd{margin:0;color:var(--ink);font-weight:600}
+
+.row.meta-sem{display:flex;flex-flow:row nowrap;gap:10px;align-items:center;justify-content:flex-end}
+.meta-sem .btn{flex:none}
+.meta-in{width:120px;text-align:right}
+.meta-bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:6px 0 4px;min-width:120px}
+.meta-bar i{display:block;height:100%;border-radius:99px;background:var(--mustard)}
+.meta-bar i.pos{background:var(--olive)}
+.meta-bar i.neg{background:var(--terra)}
