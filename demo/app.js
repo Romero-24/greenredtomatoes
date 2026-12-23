@@ -1144,14 +1144,16 @@ async function facQuitarRpc(id) {
 
 /* ---------- pagos: cierre de sucursal, cuentas por cobrar y resumen ---------- */
 const pNum = v => numFac(v) || 0;
+// Por cobrar es un solo monto, como efectivo y tarjeta. Los cierres guardados antes en la tablet lo traían en lista (pcob).
+const cobCd = cd => cd.pco ?? ((cd.pcob || []).length ? String(sum(cd.pcob.map(x => pNum(x.monto)))) : '');
 function pagosCd(cd) {
-  return { efectivo: pNum(cd.pef), tarjeta: pNum(cd.pta),
-    por_cobrar: (cd.pcob || []).filter(x => (x.cliente || '').trim() || pNum(x.monto)).map(x => ({ cliente: (x.cliente || '').trim(), monto: pNum(x.monto) })) };
+  const c = pNum(cobCd(cd));
+  return { efectivo: pNum(cd.pef), tarjeta: pNum(cd.pta), por_cobrar: c ? [{ cliente: 'Por cobrar', monto: c }] : [] };
 }
 const sumaPagos = cd => { const p = pagosCd(cd); return p.efectivo + p.tarjeta + sum(p.por_cobrar.map(x => x.monto)); };
 function pagosFalta(cd) {
   const cinta = pNum(cd.cinta), p = pagosCd(cd);
-  if (p.por_cobrar.some(x => x.cliente.length < 2 || !(x.monto > 0))) return 'En "por cobrar" escriba a quién y el monto';
+  if (p.por_cobrar.some(x => !(x.monto > 0))) return 'Revise el monto por cobrar';
   if (cinta > 0 && Math.abs(sumaPagos(cd) - cinta) > 0.009) return `Los pagos suman ${money(sumaPagos(cd))} y la cinta dice ${money(cinta)}`;
   return '';
 }
@@ -1161,27 +1163,32 @@ function pagosEstado(cd) {
   return (pNum(cd.cinta) > 0 ? '<div class="flash ok">Cuadra con el total de la cinta.</div>' : '') + gl;
 }
 function pagosBox(cd) {
-  const L = cd.pcob || [];
   return `<div class="panel stack pagos-box"><h3>Formas de pago</h3>
    <div class="row">
     <div class="field"><label for="cdpef">Efectivo ($)</label><input id="cdpef" data-key="t.cd.pef" inputmode="decimal" value="${h(cd.pef || '')}" placeholder="0.00"></div>
     <div class="field"><label for="cdpta">Tarjeta ($)</label><input id="cdpta" data-key="t.cd.pta" inputmode="decimal" value="${h(cd.pta || '')}" placeholder="0.00"></div>
+    <div class="field"><label for="cdpco">Por cobrar ($)</label><input id="cdpco" data-key="t.cd.pco" inputmode="decimal" value="${h(cobCd(cd))}" placeholder="0.00"></div>
    </div>
-   <div class="field"><label>Por cobrar</label>
-    ${L.map((x, i) => `<div class="row pcob-row"><input data-pcob="${i}|cliente" value="${h(x.cliente)}" placeholder="¿A quién? Ej. Call center Tigo" aria-label="Cliente por cobrar ${i + 1}"><input data-pcob="${i}|monto" inputmode="decimal" value="${h(x.monto)}" placeholder="0.00" aria-label="Monto por cobrar ${i + 1}"><button class="tbtn ghost" data-act="pcobDel" data-v="${i}" aria-label="Quitar">×</button></div>`).join('')}
-    <div><button class="tbtn ghost" data-act="pcobAdd">+ Agregar por cobrar</button></div></div>
    <div id="cdpsum">${pagosEstado(cd)}</div>
   </div>`;
+}
+// "Pago ID" en la cinta es una cuenta por cobrar
+function formaPago(t) {
+  const f = norm(t);
+  if (/efect|cash|contado/.test(f)) return 'ef';
+  if (/cobrar|cuenta|cxc|vale|credito cliente/.test(f)) return 'cob';
+  if (!/tarj|card|visa|master/.test(f) && /\bi\W?d\b|pagoid/.test(f)) return 'cob';
+  return 'ta';
 }
 function pagosDeLectura(cd, L) {
   let ef = 0, ta = 0, cob = 0, hay = false;
   for (const p of L.pagos || []) {
-    if (p.monto == null) continue; const f = norm(p.forma); hay = true;
-    if (/efect|cash|contado/.test(f)) ef += +p.monto; else if (/cobrar|cuenta|cxc|vale|credito cliente/.test(f)) cob += +p.monto; else ta += +p.monto;
+    if (p.monto == null) continue; const f = formaPago(p.forma); hay = true;
+    if (f === 'ef') ef += +p.monto; else if (f === 'cob') cob += +p.monto; else ta += +p.monto;
   }
   if (!hay) return;
   cd.pef = ef ? ef.toFixed(2) : ''; cd.pta = ta ? ta.toFixed(2) : '';
-  if (cob) cd.pcob = [{ cliente: '', monto: cob.toFixed(2) }];
+  cd.pco = cob ? cob.toFixed(2) : '';
 }
 async function rpcConPagos(nombre, args) {
   try { return await q(sb.rpc(nombre, args)); }
@@ -2631,7 +2638,7 @@ const cdF = cd => cd?.fecha || hoy();
 const cdFechaCampo = cd => cd.correccion ? '' : `<div class="field"><label for="cdfecha">Fecha del cierre</label><input type="date" id="cdfecha" value="${cdF(cd)}" min="${addDays(hoy(), -31)}" max="${hoy()}" style="height:56px;font-size:18px;width:220px;max-width:100%"></div>`;
 // Un cierre de otro día se guarda al final de ese día, para que cuadre con lo que entró y lo que se vendió
 const cdEn = F => F < hoy() ? new Date(F + 'T23:59:00-06:00').toISOString() : new Date().toISOString();
-function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pcob: [], client: uuid(), paso: 1, buscar: '' }; }
+function nuevoCd() { return { vend: {}, cinta: '', pef: '', pta: '', pco: '', client: uuid(), paso: 1, buscar: '' }; }
 const pasosBar = cd => `<div class="pasos${S.t.recOk ? ' p4' : ''}">${['Cinta de la caja', 'Lo vendido', ...(S.t.recOk ? ['Ingredientes'] : []), 'Revisar y firmar'].map((t, i) => `<button class="paso ${cd.paso === i + 1 ? 'on' : ''} ${cd.paso > i + 1 ? 'hecho' : ''}" data-act="cdPaso" data-v="${i + 1}"><b>${cd.paso > i + 1 ? '✓' : i + 1}</b><span>${t}</span></button>`).join('')}</div>`;
 function filaVenta(cd, p) {
   const n = vendido(cd, p.id); const auto = cd.auto?.[p.id];
@@ -2791,7 +2798,7 @@ function tCierre() {
   return top + `
    ${cdF(cd) !== hoy() ? `<div class="flash warn">Es el cierre del <b>${fFecha(cdF(cd))}</b>, no de hoy. <button class="linkbtn" data-act="cdPaso" data-v="1">Cambiar</button></div>` : ''}
    <div class="vt-resumen"><div><span>Unidades vendidas</span><b>${unidades}</b></div><div><span>Productos</span><b>${filas.length}</b></div><div><span>Total de la cinta</span><b>$${(+cd.cinta || 0).toFixed(2)}</b></div></div>
-   <div class="row small" style="gap:18px"><span>Efectivo <b>${money(pNum(cd.pef))}</b></span><span>Tarjeta <b>${money(pNum(cd.pta))}</b></span><span>Por cobrar <b>${money(sum(pagosCd(cd).por_cobrar.map(x => x.monto)))}</b>${pagosCd(cd).por_cobrar.length ? ' (' + pagosCd(cd).por_cobrar.map(x => h(x.cliente)).join(', ') + ')' : ''}</span></div>
+   <div class="row small" style="gap:18px"><span>Efectivo <b>${money(pNum(cd.pef))}</b></span><span>Tarjeta <b>${money(pNum(cd.pta))}</b></span><span>Por cobrar <b>${money(sum(pagosCd(cd).por_cobrar.map(x => x.monto)))}</b></span></div>
    ${gastoLinea(pNum(cd.pef), gastosHoyTablet())}
    ${pagosFalta(cd) ? `<div class="flash warn">${h(pagosFalta(cd))}. <button class="linkbtn" data-act="cdPaso" data-v="1">Corregir</button></div>` : ''}
    ${!cd.cinta ? `<div class="flash warn">No anotó el total de la cinta. <button class="linkbtn" data-act="cdPaso" data-v="1">Agregarlo</button></div>` : ''}
@@ -3191,8 +3198,6 @@ document.addEventListener('click', async ev => {
       case 'ctaAbrir': { const [id, acc] = v.split('|'); const cta = S.pag.datos.cuentas.find(x => x.id === +id); S.modal = { tipo: 'cobro', cta, accion: acc, con: '', ref: '', motivo: '', err: '', busy: false }; renderModal(); return; }
       case 'ctaCon': S.modal.con = v; renderModal(); return;
       case 'ctaOk': await guardarCobro(); return;
-      case 'pcobAdd': (S.t.cd.pcob ||= []).push({ cliente: '', monto: '' }); break;
-      case 'pcobDel': S.t.cd.pcob.splice(+v, 1); break;
       case 'pcmAbrir': await abrirPagosCorr(v); return;
       case 'pcmAdd': S.modal.pcob.push({ cliente: '', monto: '' }); renderModal(); return;
       case 'pcmDel': S.modal.pcob.splice(+v, 1); renderModal(); return;
@@ -3568,12 +3573,12 @@ document.addEventListener('click', async ev => {
       case 'cdOtro': S.t.cd = { ...nuevoCd(), fecha: addDays(hoy(), -1) }; S.t.view = 'cierre'; window.scrollTo(0, 0); break;
       case 'cdIr': { const cd = S.t.cd; cd.paso = 2; cd.buscar = tProd(+v).nombre; window.scrollTo(0, 0); break; }
       case 'cdCorregir': { const u = S.t.ultimo; if (!puedeCorregir()) { toast('Pasaron más de 15 minutos. Pida a oficina central que lo corrija.'); return; }
-        S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, pef: u.pef || '', pta: u.pta || '', pcob: (u.pcob || []).map(x => ({ ...x })), client: u.client, pl: (u.pl || []).map(p => ({ ...p, items: p.items.map(i => ({ ...i })) })), paso: pasoFin(), correccion: true }; S.t.view = 'cierre'; break; }
+        S.t.cd = { ...nuevoCd(), vend: { ...u.vend }, cinta: u.cinta, pef: u.pef || '', pta: u.pta || '', pco: cobCd(u), client: u.client, pl: (u.pl || []).map(p => ({ ...p, items: p.items.map(i => ({ ...i })) })), paso: pasoFin(), correccion: true }; S.t.view = 'cierre'; break; }
       case 'cdConfirm': S.t.cd.confirm = true; break;
       case 'cdBack': S.t.cd.confirm = false; break;
       case 'approveCd': { const cd = S.t.cd;
         const items = () => [...new Set([...ordenCierre().map(p => p.id), ...Object.keys(cd.vend).map(Number)])].map(pid => ({ producto_id: pid, vendidos: vendido(cd, pid) }));
-        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pcob: (cd.pcob || []).map(x => ({ ...x })), pl: (cd.pl || []).map(p => ({ ...p, manual: true })) }; store.set('ultimo-' + S.t.suc, S.t.ultimo); };
+        const guardarUltimo = (firma, en) => { S.t.ultimo = { client: cd.client, fecha: hoy(), firmado_por: firma, cerrado_en: en, vend: { ...cd.vend }, cinta: cd.cinta, pef: cd.pef, pta: cd.pta, pco: cobCd(cd), pl: (cd.pl || []).map(p => ({ ...p, manual: true })) }; store.set('ultimo-' + S.t.suc, S.t.ultimo); };
         if (cd.correccion) {
           pedirFirma('Guardar corrección', async m => {
             const enCola = S.t.queue.find(x => x.tipo === 'cd' && x.args.p_client === cd.client);
@@ -3612,7 +3617,7 @@ function despues(k) {
     document.querySelectorAll('[data-act="cdcat"]').forEach(c => { const ps = prods.filter(p => p.categoria_id === c.dataset.v); c.textContent = `${S.cats.find(x => x.id === c.dataset.v)?.nombre} · ${ps.filter(p => S.t.cd.quedan[p.id] !== undefined && S.t.cd.quedan[p.id] !== '').length}/${ps.length}`; }); }
   if (k.startsWith('ing.qty')) { const tot = sum(Object.values(S.ing.qty)), cnt = Object.values(S.ing.qty).filter(v => +v > 0).length; $('ingtot').textContent = `${cnt} productos · ${tot} unidades`; facRefrescar(); refrescarCarro(k.split('.')[2]); }
   if (k.startsWith('ing.fac.')) facRefrescar();
-  if (k === 't.cd.pef' || k === 't.cd.pta' || k === 't.cd.cinta') { const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); }
+  if (k === 't.cd.pef' || k === 't.cd.pta' || k === 't.cd.pco' || k === 't.cd.cinta') { const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); }
   if (k.startsWith('oc.qty')) { const el = Object.entries(S.oc.qty).filter(([, n]) => +n > 0); const est = sum(el.map(([pid, n]) => +n * (S.costos[pid] || 0)));
     const t = $('octot'); if (t) t.textContent = `${sum(el.map(([, n]) => +n))} unidades${est ? ' · aprox. ' + money(est) : ''}`; const b = $('ocbtn'); if (b) b.disabled = !el.length; }
   if (k.startsWith('arm.qty')) { const [, , su] = k.split('.'); const t = $('armtot-' + su); if (t) t.textContent = sum(Object.values(S.arm.qty[su] || {}).map(x => +x || 0)) + ' unidades'; }
@@ -3638,7 +3643,6 @@ document.addEventListener('input', ev => {
   if (ev.target.id === 'facmotivo') { S.modal.motivo = ev.target.value; if (/duplic/i.test(ev.target.value) && S.modal.ing?.length && !S.modal.quitarTocado) { S.modal.quitar = true; renderModal(); } return; }
   if (ev.target.id === 'facquitar') { S.modal.quitar = ev.target.checked; S.modal.quitarTocado = true; return; }
   if (ev.target.id === 'facref') { S.modal.ref = ev.target.value; return; }
-  if (ev.target.dataset.pcob) { const [i, c] = ev.target.dataset.pcob.split('|'); S.t.cd.pcob[+i][c] = ev.target.value; const d = $('cdpsum'); if (d) d.innerHTML = pagosEstado(S.t.cd); return; }
   if (ev.target.dataset.pcm) { S.modal[ev.target.dataset.pcm] = ev.target.value; return; }
   if (ev.target.dataset.pcmc) { const [i, c] = ev.target.dataset.pcmc.split('|'); S.modal.pcob[+i][c] = ev.target.value; return; }
   if (ev.target.dataset.cta) { S.modal[ev.target.dataset.cta] = ev.target.value; return; }
