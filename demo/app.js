@@ -302,6 +302,95 @@ function filaSemana(r) {
   const contado = r.contado ?? esperado;                 // inventario final: incluye los conteos de supervisión y ajustes
   return { ...r, ent, ven, n, entT, venT, entTodo: entT, merma, esperado, contado, dif: contado - esperado };
 }
+/* ---------- Cinta semanal (SQL 46): se compara con la suma de los cierres diarios. No descuenta nada ---------- */
+async function cargarCintaSem(suc, lun) {
+  const C = S.sem.cs = { ok: false, fila: null, items: [], platos: [] };
+  const { data, error } = await sb.from('cintas_semana').select('*').eq('sucursal_id', suc).eq('lunes', lun);
+  if (error) return; C.ok = true; C.fila = (data || [])[0] || null; if (!C.fila) return;
+  const ids = (S.sem.cierres || []).map(c => c.id); if (!ids.length) return;
+  const [it, pl] = await Promise.all([q(sb.from('cierre_items').select('cierre_id,producto_id,vendidos').in('cierre_id', ids).gt('vendidos', 0).order('cierre_id').order('producto_id').limit(5000)),
+    sb.from('cierre_platos').select('cierre_id,clave,nombre,cantidad').in('cierre_id', ids).then(r => r.data || [], () => [])]);
+  C.items = it; C.platos = pl;
+}
+// Junta cada línea de la cinta semanal con lo mismo de los cierres diarios. La caja imprime igual el nombre los siete días:
+// por eso manda el texto, y el producto que se usó en el cierre diario; lo que no salió ningún día usa el producto que leyó la semanal.
+function compararCintaSem(cinta, cierres, items, platos) {
+  const padre = {}, raiz = k => { padre[k] ??= k; while (padre[k] !== k) k = padre[k]; return k; }, unir = (a, b) => { a = raiz(a); b = raiz(b); if (a !== b) padre[a] = b; };
+  const sem = {}, dia = {}, nombre = {}, pon = (o, k, n) => { raiz(k); o[k] = (o[k] || 0) + (+n || 0); };
+  for (const c of cierres) { const vistos = new Set();
+    for (const x of c.cinta_lectura?.items || []) { const t = 't:' + clavePlato(x.texto); if (t === 't:') continue; nombre[t] ??= x.texto; vistos.add(t.slice(2));
+      if (x.producto_id != null) { raiz(t); unir(t, 'p:' + x.producto_id); } else pon(dia, t, x.cantidad); }
+    for (const p of platos) if (p.cierre_id === c.id && !vistos.has(p.clave)) { nombre['t:' + p.clave] ??= p.nombre; pon(dia, 't:' + p.clave, p.cantidad); } }
+  for (const x of items) pon(dia, 'p:' + x.producto_id, x.vendidos);
+  for (const x of cinta?.items || []) { const t = 't:' + clavePlato(x.texto); if (t === 't:') continue; const nuevo = !padre[t]; nombre[t] ??= x.texto; pon(sem, t, x.cantidad);
+    if (nuevo && x.producto_id != null) unir(t, 'p:' + x.producto_id); }
+  const G = {}; for (const k in padre) { const g = G[raiz(k)] ||= { sem: 0, dia: 0, prods: [], textos: [] }; g.sem += sem[k] || 0; g.dia += dia[k] || 0; if (k[0] === 'p') g.prods.push(+k.slice(2)); else g.textos.push(nombre[k]); }
+  return Object.values(G).map(g => ({ ...g, dif: g.dia - g.sem, nombre: (g.prods.length ? g.prods.map(p => S.P[p]?.nombre || 'Producto ' + p) : g.textos).join(' / ') }))
+    .filter(g => g.sem || g.dia).sort((a, b) => (Math.abs(b.dif) - Math.abs(a.dif)) || a.nombre.localeCompare(b.nombre));
+}
+function cintaSemHTML() {
+  const C = S.sem.cs; if (!C?.ok) return '';
+  const L = S.sem.lunes, cs = S.sem.cierres || [], f = C.fila;
+  if (!f) return `<section class="panel"><div class="row" style="justify-content:space-between"><h2>Comparar con la cinta semanal</h2><button class="btn primary" data-act="csAbrir">Agregar cinta semanal</button></div></section>`;
+  const G = compararCintaSem(f.lectura, cs, C.items, C.platos), malas = G.filter(g => g.dif), ver = S.sem.csTodo ? G : malas;
+  const dias = sum(cs.map(c => c.cinta_total)), dif = f.total == null ? null : +(dias - +f.total).toFixed(2);
+  const faltan = DAYS.map((_, i) => addDays(L, i)).filter(d => d <= hoy() && !cs.some(c => c.fecha === d));
+  const signo = d => `<b class="${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${nTx(d)}</b>`;
+  return `<section class="panel stack" id="cintasem"><div class="panel-h" style="margin:0"><h2>Cinta semanal</h2><div class="row"><button class="btn" data-act="csVer">Ver o corregir</button><button class="btn" data-act="csAbrir">Leer otra vez</button></div></div>
+   <div class="kpis"><div class="kpi"><span class="muted">Cinta semanal</span><b class="num">${f.total == null ? '—' : money(+f.total)}</b></div><div class="kpi"><span class="muted">Suma de los cierres</span><b class="num">${money(dias)}</b><span class="muted">${cs.length} ${cs.length === 1 ? 'día' : 'días'}</span></div>
+    <div class="kpi ${dif ? 'bad' : ''}"><span class="muted">Diferencia</span><b class="num">${dif == null ? '—' : dif ? moneyS(dif) : 'Cuadra'}</b></div><div class="kpi ${malas.length ? 'bad' : ''}"><span class="muted">Productos que no cuadran</span><b class="num">${malas.length}</b><span class="muted">de ${G.length}</span></div></div>
+   ${faltan.length ? `<div class="flash warn small">Sin cierre: <b>${faltan.map(fFecha).join(', ')}</b>. Lo vendido esos días no se ha descontado.</div>` : ''}
+   <div class="seg2" role="group" aria-label="Productos"><button data-act="csTodo" data-v="0" aria-pressed="${!S.sem.csTodo}">Solo diferencias</button><button data-act="csTodo" data-v="1" aria-pressed="${!!S.sem.csTodo}">Todos</button></div>
+   ${ver.length ? `<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Semanal</th><th class="r">Diarias</th><th class="r">Dif.</th></tr></thead><tbody>${ver.map(g => `<tr><td>${h(g.nombre)}${g.prods.length && g.textos.length ? `<br><span class="muted small">${h(g.textos.join(' · '))}</span>` : ''}</td><td class="r">${nTx(g.sem)}</td><td class="r">${nTx(g.dia)}</td><td class="r">${g.dif ? signo(g.dif) : '<span class="muted">0</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="note">Todo cuadra con los cierres diarios.</div>'}
+  </section>`;
+}
+function csAbrir(ver) {
+  const f = S.sem.cs?.fila;
+  S.modal = { tipo: 'cintaSem', suc: S.sem.suc, L: S.sem.lunes, fotos: [], rutas: ver ? f.lectura.fotos || [] : [], leyendo: false, busy: false, err: '', leida: !!ver, fecha: null,
+    total: ver && f.total != null ? String(+f.total) : '', obs: ver ? f.lectura.observaciones || '' : '', items: ver ? f.lectura.items.map(x => ({ ...x, cantidad: x.cantidad == null ? '' : String(x.cantidad) })) : [], guardada: !!ver };
+  renderModal();
+}
+async function csFotos(files) {
+  const m = S.modal; if (m?.tipo !== 'cintaSem' || m.leyendo) return;
+  if (files.length > 6 - m.fotos.length) toast('Son hasta 6 fotos por cinta.');
+  for (const f of files.slice(0, 6 - m.fotos.length)) { try { m.fotos.push(await comprimir(f)); } catch { toast('No se pudo abrir una de las fotos.'); } }
+  if (S.modal === m) renderModal();
+}
+async function csLeer() {
+  const m = S.modal; m.leyendo = true; m.err = ''; renderModal();
+  try {
+    const { data, error } = await sb.functions.invoke('leer-cinta', { body: { fecha: addDays(m.L, 6), imagenes: m.fotos.map(f => ({ data: f.data, media_type: f.media_type })) } });
+    if (error) throw error;
+    if (data?.error) m.err = data.error;
+    else { const L = data.lectura, it = L?.items || [];
+      if (!it.length) m.err = 'No se leyeron productos. Tome las fotos más de cerca y con buena luz.';
+      else { m.rutas = data.fotos || []; m.total = L.total == null ? '' : String(L.total); m.obs = L.observaciones || ''; m.fecha = esFecha(L.fecha) ? L.fecha : null; m.leida = true;
+        m.items = it.map(x => ({ texto: x.texto, cantidad: x.cantidad == null ? '' : String(x.cantidad), monto: x.monto, producto_id: x.producto_id })); } }
+  } catch (e) { m.err = esRed(e) ? 'Sin internet no se puede leer la cinta.' : 'No se pudo leer la cinta: ' + errMsg(e); }
+  m.leyendo = false; if (S.modal === m) renderModal();
+}
+async function csGuardar(quitar) {
+  const m = S.modal; if (m.busy) return; const total = String(m.total).trim() === '' ? null : numMeta(m.total);
+  if (!quitar && Number.isNaN(total)) { m.err = 'Revise el total.'; renderModal(); return; }
+  if (!quitar && m.items.some(x => x.cantidad === '')) { m.err = 'Hay productos sin cantidad. Escríbala, o ponga 0.'; renderModal(); return; }
+  m.busy = true; m.err = ''; renderModal();
+  try {
+    await rpc('guardar_cinta_semana', { p_sucursal: m.suc, p_lunes: m.L, p_total: quitar ? null : total, p_lectura: quitar ? null : { items: m.items.map(x => ({ ...x, cantidad: +x.cantidad })), fotos: m.rutas, observaciones: m.obs } });
+    S.modal = null; renderModal(); S.sem.rows = null; render(); toast(quitar ? 'Cinta semanal quitada.' : 'Cinta semanal guardada.');
+  } catch (e) { m.busy = false; m.err = errMsg(e); if (S.modal === m) renderModal(); }
+}
+function htmlCintaSem(m) {
+  const fin = addDays(m.L, 6), rara = m.fecha && (m.fecha < m.L || m.fecha > addDays(m.L, 8));
+  const pie = m.leida ? `${m.guardada ? `<button class="btn" data-act="csQuitar" style="margin-right:auto" ${m.busy ? 'disabled' : ''}>Quitar</button>` : ''}<button class="btn" data-act="mCancel" ${m.busy ? 'disabled' : ''}>Cancelar</button><button class="btn primary" data-act="csGuardar" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : 'Guardar y comparar'}</button>`
+    : `<button class="btn" data-act="mCancel">Cancelar</button><button class="btn primary" data-act="csLeer" ${m.fotos.length && !m.leyendo ? '' : 'disabled'}>${m.leyendo ? 'Leyendo…' : 'Leer cinta'}</button>`;
+  return `<div class="overlay" ${m.leyendo || m.fotos.length || m.leida ? '' : 'data-act="mCancelBg"'}><div class="modal wide" role="dialog" aria-modal="true" aria-label="Cinta semanal"><h2>Cinta semanal · ${h(sucNombre(m.suc))}</h2><span class="muted">${fFecha(m.L)} al ${fFecha(fin)}</span>
+   ${m.fotos.length ? `<div class="thumbs">${m.fotos.map((f, i) => `<div class="th"><img src="${f.url}" alt="Foto ${i + 1}">${m.leida || m.leyendo ? '' : `<button data-act="csFotoDel" data-v="${i}" aria-label="Quitar foto">×</button>`}</div>`).join('')}</div>` : ''}
+   ${m.leida ? `${rara ? `<div class="flash warn small">La cinta tiene fecha <b>${fFecha(m.fecha)}</b>. Revise que sea de esta semana.</div>` : ''}
+    <div class="field" style="max-width:200px"><label for="cstotal">Total de la cinta ($)</label><input id="cstotal" data-cs="total" inputmode="decimal" value="${h(m.total)}"></div>
+    <div class="tbl-wrap lista-tbl"><table><thead><tr><th>En la cinta</th><th class="r">Cantidad</th></tr></thead><tbody>${m.items.map((x, i) => `<tr><td>${h(x.texto)}${S.P[x.producto_id] && norm(S.P[x.producto_id].nombre) !== norm(x.texto) ? `<br><span class="muted small">${h(S.P[x.producto_id].nombre)}</span>` : ''}</td><td class="r"><input class="pack-in" data-cs="${i}" inputmode="decimal" value="${h(x.cantidad)}" placeholder="?" aria-label="Cantidad de ${h(x.texto)}"></td></tr>`).join('')}</tbody></table></div>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`
+    : m.leyendo ? '<div class="flash warn">Leyendo la cinta… puede tardar un minuto.</div>' : `<div class="row"><label class="btn ing-lista-btn" for="csfotocam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="csfoto">Subir fotos</label><span class="muted small">${m.fotos.length} de 6</span></div><input type="file" id="csfotocam" accept="image/*" capture="environment" hidden><input type="file" id="csfoto" accept="image/*" multiple hidden>`}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}<div class="row" style="justify-content:flex-end">${pie}</div></div></div>`;
+}
 async function cargarNetoPrev() {
   try {
     const rows = await q(sb.rpc('reporte_semana', { p_lunes: addDays(lunesDe(hoy()), -7) }));
@@ -311,11 +400,14 @@ async function cargarNetoPrev() {
 }
 async function cargarSemana() {
   if (!S.sem.lunes) S.sem.lunes = addDays(lunesDe(hoy()), -7);
+  const suc = S.sem.suc, lun = S.sem.lunes;
   S.sem.cargando = true; S.sem.rows = null; render();
-  try { S.sem.rows = (await q(sb.rpc('reporte_semana', { p_lunes: S.sem.lunes, p_sucursal: S.sem.suc }))).map(filaSemana);
-    S.sem.cierres = await q(sb.from('cierres').select('*').eq('sucursal_id', S.sem.suc).gte('fecha', S.sem.lunes).lte('fecha', addDays(S.sem.lunes, 6)).order('fecha')).catch(() => []); }
+  try { S.sem.rows = (await q(sb.rpc('reporte_semana', { p_lunes: lun, p_sucursal: suc }))).map(filaSemana);
+    S.sem.cierres = await q(sb.from('cierres').select('*').eq('sucursal_id', suc).gte('fecha', lun).lte('fecha', addDays(lun, 6)).order('fecha')).catch(() => []);
+    await cargarCintaSem(suc, lun); }
   catch (e) { toast('No se pudo cargar la semana: ' + h(errMsg(e))); S.sem.rows = []; }
-  S.sem.cargando = false; render();
+  S.sem.cargando = false; if (S.sem.suc !== suc || S.sem.lunes !== lun) S.sem.rows = null; // cambió de sucursal o semana mientras cargaba
+  render();
 }
 
 /* =================== piezas de interfaz =================== */
@@ -465,32 +557,32 @@ function vInvSuc() {
   const ex = S.exist[I.suc] || {}; const orden = Object.fromEntries(S.cats.map((c, i) => [c.id, i]));
   const grupo = hayMP() ? (I.grupo || 'todo') : 'todo';
   const sinMP = I.suc === 'soho'; // la materia prima de Soho se lleva en Cascadas
-  const prods = S.prods.filter(p => !esLibre(p)).filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => !sinMP || !esMP(p) || ex[p.id]).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
+  const prods = S.prods.filter(p => !esLibre(p)).filter(p => grupo === 'todo' || (grupo === 'mp') === esMP(p)).filter(p => !sinMP || !esMP(p) || ex[p.id]).filter(p => !I.neg || ex[p.id] < 0).filter(p => (p.activo || ex[p.id]) && (I.todos || ex[p.id] || I.vals[p.id] !== undefined || I.buscar) && (!I.buscar || norm(p.nombre).includes(norm(I.buscar))))
     .sort(hojaOrden);
   const tot = Object.entries(ex).reduce((a, [pid, n]) => ({ u: a.u + Math.max(0, n), v: a.v + Math.max(0, n) * (S.costos[pid] || 0) }), { u: 0, v: 0 });
   const nCambios = Object.values(I.vals).filter(v => v !== '').length;
   const negativos = Object.values(ex).filter(n => n < 0).length;
   return head('Administración', 'Inventario de sucursales', 'Lo que el sistema calcula que tiene cada sucursal ahora: último conteo + lo que recibió − lo que vendió − las mermas aprobadas. Úselo para cargar el inventario inicial o corregirlo después de contar.') + `
   <div class="chips">${S.suc.map(s => `<button class="chip" data-act="invSuc" data-v="${s.id}" aria-pressed="${I.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div>
-  <div class="kpis"><div class="kpi"><span class="muted">Unidades en ${h(sucNombre(I.suc))}</span><b class="num">${tot.u}</b><span class="muted">según el sistema</span></div><div class="kpi"><span class="muted">Valor al costo</span><b class="num">${money(tot.v)}</b><span class="muted">${S.ultCierre[I.suc] ? 'último cierre ' + fFecha(S.ultCierre[I.suc]) : 'sin cierres todavía'}</span></div>
+  <div class="kpis"><div class="kpi"><span class="muted">Unidades en ${h(sucNombre(I.suc))}</span><b class="num">${tot.u}</b><span class="muted">según el sistema</span></div><div class="kpi"><span class="muted">${isOwner() ? 'Valor al costo' : 'Último cierre'}</span><b class="num">${isOwner() ? money(tot.v) : S.ultCierre[I.suc] ? fFecha(S.ultCierre[I.suc]) : '—'}</b><span class="muted">${!isOwner() ? '' : S.ultCierre[I.suc] ? 'último cierre ' + fFecha(S.ultCierre[I.suc]) : 'sin cierres todavía'}</span></div>
    ${cobradoKpi(I.suc)}
-   ${negativos ? `<div class="kpi bad"><span class="muted">En negativo</span><b class="num">${negativos}</b><span class="muted">productos: vendió más de lo que el sistema sabía. Cuéntelos y ajuste.</span></div>` : ''}</div>
+   ${negativos ? `<div class="kpi bad"><span class="muted">En negativo</span><b class="num">${negativos}</b><span class="muted">Revise si faltó registrar un envío.</span><button class="btn" data-act="invNeg" aria-pressed="${!!I.neg}" style="margin-top:6px">${I.neg ? 'Ver todos' : 'Ver solo estos'}</button></div>` : ''}</div>
   <section class="panel stack">
    <div class="row inv-bar" style="gap:10px;flex-wrap:wrap"><input id="invbuscar" data-buscar="inv" value="${h(I.buscar)}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px">
     <div class="seg2" role="group" aria-label="Productos"><button data-act="invTodos" data-v="0" aria-pressed="${!I.todos}">Con existencia</button><button data-act="invTodos" data-v="1" aria-pressed="${!!I.todos}">Todo el catálogo</button></div>
     ${hayMP() ? `<div class="seg2" role="group" aria-label="Tipo de producto">${[['todo', 'Todo'], ['ret', 'Retail y cocina'], ['mp', 'Materia prima']].map(([k, t]) => `<button data-act="invGrupo" data-v="${k}" aria-pressed="${grupo === k}">${t}</button>`).join('')}</div>` : ''}</div>
-   <div class="inv-foto"><b>Llenar con foto</b>
+   ${!isOwner() ? '' : `<div class="inv-foto"><b>Llenar con foto</b>
     <input id="invcolumna" data-key="inv.columna" value="${h(I.columna || '')}" placeholder="Columna (opcional)" aria-label="Columna a leer" autocomplete="off">
     <div class="row" style="gap:8px;flex-wrap:nowrap"><label class="btn primary ing-lista-btn" for="invfotocam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="invfoto">Subir foto</label></div>
-    <input type="file" id="invfotocam" accept="image/*" capture="environment" hidden><input type="file" id="invfoto" accept="image/*" multiple hidden></div>
+    <input type="file" id="invfotocam" accept="image/*" capture="environment" hidden><input type="file" id="invfoto" accept="image/*" multiple hidden></div>`}
    ${sinMP && grupo === 'mp' && hayMP() ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b> (ahí está la cocina). Cárguela en Cascadas.</div>' : ''}
-   <div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Sistema</th><th class="r">Contado</th><th class="r">Diferencia</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
+   <div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Sistema</th>${isOwner() ? '<th class="r">Contado</th><th class="r">Diferencia</th><th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
     ${prods.map((p, i) => { const n = ex[p.id] || 0; const v = I.vals[p.id] ?? ''; const d = v === '' ? null : +v - n;
       const sec = hojaDe(p)[0], ant = i ? hojaDe(prods[i - 1])[0] : -1;
-      return (sec !== ant ? `<tr class="inv-sec"><td colspan="${isOwner() ? 5 : 4}">${h(HOJA[sec]?.[0] || 'Otros')}</td></tr>` : '') + `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td><td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td>${isOwner() ? `<td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${sinMP && grupo === 'mp' && !I.buscar ? 'Se carga en Cascadas.' : I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
+      return (sec !== ant ? `<tr class="inv-sec"><td colspan="${isOwner() ? 5 : 4}">${h(HOJA[sec]?.[0] || 'Otros')}</td></tr>` : '') + `<tr><td>${h(p.nombre)}</td><td class="r ${n < 0 ? 'neg' : ''}">${n}</td>${!isOwner() ? '' : `<td class="r"><input class="pack-in" data-inv="${p.id}" inputmode="numeric" value="${h(v)}" placeholder="—" aria-label="Contado de ${h(p.nombre)}"></td><td class="r" id="invd-${p.id}">${difInv(d)}</td><td class="r" id="invv-${p.id}">${d ? moneyS(d * (S.costos[p.id] || 0)) : '<span class="muted">—</span>'}</td>`}</tr>`; }).join('') || `<tr><td colspan="5" class="muted">${sinMP && grupo === 'mp' && !I.buscar ? 'Se carga en Cascadas.' : I.todos || I.buscar ? 'No hay productos con ese nombre.' : (DEMO ? 'Sin existencia.' : 'Esta sucursal no tiene existencia según el sistema. Elija "Todo el catálogo" para cargar su inventario inicial.')}</td></tr>`}
    </tbody></table></div>
-   <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field" style="flex:1;min-width:220px;max-width:460px"><label for="invmotivo">Motivo del ajuste</label><input id="invmotivo" data-key="inv.motivo" value="${h(I.motivo)}" placeholder="Ej. Inventario inicial con la dueña"></div>
-    <button class="btn primary" id="invbtn" data-act="invGuardar" ${nCambios ? '' : 'disabled'}>${nCambios ? `Guardar ajuste (${nCambios} ${nCambios === 1 ? 'producto' : 'productos'})` : 'Anote lo contado para ajustar'}</button></div>
+   ${!isOwner() ? '' : `<div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field" style="flex:1;min-width:220px;max-width:460px"><label for="invmotivo">Motivo del ajuste</label><input id="invmotivo" data-key="inv.motivo" value="${h(I.motivo)}" placeholder="Ej. Inventario inicial con la dueña"></div>
+    <button class="btn primary" id="invbtn" data-act="invGuardar" ${nCambios ? '' : 'disabled'}>${nCambios ? `Guardar ajuste (${nCambios} ${nCambios === 1 ? 'producto' : 'productos'})` : 'Anote lo contado para ajustar'}</button></div>`}
    
   </section>`;
 }
@@ -1946,7 +2038,7 @@ function vSemana() {
   const rows = S.sem.rows || [];
   const tot = { cEnv: 0, cIni: 0, fv: 0, sv: 0, fu: 0, su: 0, ven: 0 };
   rows.forEach(r => { const c = S.costos[r.producto_id] || 0; tot.cEnv += r.entTodo * c; tot.cIni += r.ini * c; tot.ven += sum(r.ven); if (r.dif < 0) { tot.fv += r.dif * c; tot.fu += r.dif; } else { tot.sv += r.dif * c; tot.su += r.dif; } });
-  const cuadro = S.sem.modo === 'cuadro'; const n = rows[0]?.n ?? 0;
+  const cuadro = isOwner() && S.sem.modo === 'cuadro'; const n = rows[0]?.n ?? 0;
   const actual = L === lunesDe(hoy());
   return head(`Semana del ${fFecha(L)} al ${fFecha(fin)}`, 'Cierre semanal', 'Se arma solo con los envíos recibidos y los cierres diarios. El sobrante de un producto cubre el faltante de otro; el neto es lo que realmente falta.',
     `<div class="week-nav"><button class="btn" data-act="semPrev" aria-label="Semana anterior">‹</button><button class="btn" data-act="semNext" aria-label="Semana siguiente" ${actual ? 'disabled' : ''}>›</button></div>`) + `
@@ -1954,20 +2046,21 @@ function vSemana() {
   ${S.sem.cargando ? '<div class="note">Calculando la semana…</div>' : `
   <div class="row small"><span class="muted">Cierres de la semana:</span>${DAYS.map((d, i) => { const f = addDays(L, i); const c = (S.sem.cierres || []).find(x => x.fecha === f); return c ? `<button class="chip" data-act="verCierre" data-v="${c.id}" title="Ver o corregir">${d} ${new Date(f + 'T12:00:00').getDate()}${c.corregido ? ' · corregido' : ''}${c.foto_cinta ? ' 📷' : ''}</button>` : `<span class="chip" style="opacity:.45">${d} ${new Date(f + 'T12:00:00').getDate()}</span>`; }).join('')}</div>
   ${n < 7 ? `<div class="banner"><span>${n === 0 ? 'Esta semana todavía no tiene cierres.' : `Semana en curso: hay ${n} de 7 cierres.`}</span></div>` : ''}
-  <div class="kpis">
+  ${!isOwner() ? `<div class="kpis"><div class="kpi bad"><span class="muted">Faltante</span><b class="num">${tot.fu}</b><span class="muted">unidades</span></div><div class="kpi"><span class="muted">Sobrante</span><b class="num" style="color:var(--olive)">+${tot.su}</b><span class="muted">unidades</span></div></div>` : `<div class="kpis">
    <div class="kpi"><span class="muted">Costo enviado</span><b class="num">${money(tot.cEnv)}</b><span class="muted">inventario inicial ${money(tot.cIni)}</span></div>
    <div class="kpi bad"><span class="muted">Faltante</span><b class="num">${money(tot.fv)}</b><span class="muted">${tot.fu} unidades</span></div>
    <div class="kpi"><span class="muted">Sobrante</span><b class="num" style="color:var(--olive)">${moneyS(tot.sv)}</b><span class="muted">+${tot.su} unidades</span></div>
    <div class="kpi ${tot.fv + tot.sv < 0 ? 'bad' : ''}"><span class="muted">Neto</span><b class="num">${moneyS(tot.fv + tot.sv)}</b><span class="muted">faltante menos sobrante</span></div>
-  </div>
-  <section class="panel"><div class="panel-h"><div class="seg2" role="group" aria-label="Vista"><button data-act="wmode" data-v="resumen" aria-pressed="${!cuadro}">Vista resumida</button><button data-act="wmode" data-v="cuadro" aria-pressed="${cuadro}">Cuadro completo</button></div>${DEMO ? '' : `<span class="muted small">${cuadro ? 'Mismo orden de columnas que el cuadro RETAIL' : 'Ventas por día según la cinta'}</span>`}</div>
+  </div>`}
+  ${cintaSemHTML()}
+  <section class="panel"><div class="panel-h">${isOwner() ? `<div class="seg2" role="group" aria-label="Vista"><button data-act="wmode" data-v="resumen" aria-pressed="${!cuadro}">Vista resumida</button><button data-act="wmode" data-v="cuadro" aria-pressed="${cuadro}">Cuadro completo</button></div>` : '<h2>Productos</h2>'}${DEMO ? '' : `<span class="muted small">${cuadro ? 'Mismo orden de columnas que el cuadro RETAIL' : 'Ventas por día según la cinta'}</span>`}</div>
   ${cuadro ? semCuadro(rows) : semResumida(rows)}</section>`}`;
 }
 function semResumida(rows) {
   const by = Object.fromEntries(rows.map(r => [r.producto_id, r]));
-  return `<div class="tbl-wrap"><table style="font-size:14px"><thead><tr><th>Producto</th><th class="r">Inicial</th><th class="r">Entró</th>${DAYS.map(d => `<th class="r">${d}</th>`).join('')}<th class="r">Vendido</th><th class="r">Merma</th><th class="r">Debía quedar</th><th class="r">Quedó</th><th class="r">Dif.</th><th class="r">Dif. $</th></tr></thead><tbody>
+  return `<div class="tbl-wrap"><table style="font-size:14px"><thead><tr><th>Producto</th><th class="r">Inicial</th><th class="r">Entró</th>${DAYS.map(d => `<th class="r">${d}</th>`).join('')}<th class="r">Vendido</th><th class="r">Merma</th><th class="r">Debía quedar</th><th class="r">Quedó</th><th class="r">Dif.</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
   ${S.cats.map(c => `<tr class="cat-row"><td colspan="17">${h(c.nombre)}</td></tr>` + S.prods.filter(p => p.categoria_id === c.id && by[p.id]).map(p => { const r = by[p.id]; const cost = S.costos[p.id]; const cls = r.dif < 0 ? 'neg' : r.dif > 0 ? 'pos' : '';
-    return `<tr><td style="white-space:nowrap">${h(p.nombre)}${cost == null ? ' <span class="pill warn">sin costo</span>' : ''}</td><td class="r">${r.ini}</td><td class="r">${r.entTodo || '<span class="muted">0</span>'}</td>${r.ven.map((x, i) => `<td class="r muted">${i < r.n ? x : '·'}</td>`).join('')}<td class="r"><b>${r.venT}</b></td><td class="r">${r.merma || '<span class="muted">0</span>'}</td><td class="r">${r.esperado}</td><td class="r">${r.contado}</td><td class="r ${cls}">${r.dif ? (r.dif > 0 ? '+' : '') + r.dif : '<span class="muted">0</span>'}</td><td class="r ${cls}">${r.dif ? moneyS(r.dif * (cost || 0)) : '<span class="muted">—</span>'}</td></tr>`; }).join('')).join('')}
+    return `<tr><td style="white-space:nowrap">${h(p.nombre)}${isOwner() && cost == null ? ' <span class="pill warn">sin costo</span>' : ''}</td><td class="r">${r.ini}</td><td class="r">${r.entTodo || '<span class="muted">0</span>'}</td>${r.ven.map((x, i) => `<td class="r muted">${i < r.n ? x : '·'}</td>`).join('')}<td class="r"><b>${r.venT}</b></td><td class="r">${r.merma || '<span class="muted">0</span>'}</td><td class="r">${r.esperado}</td><td class="r">${r.contado}</td><td class="r ${cls}">${r.dif ? (r.dif > 0 ? '+' : '') + r.dif : '<span class="muted">0</span>'}</td>${isOwner() ? `<td class="r ${cls}">${r.dif ? moneyS(r.dif * (cost || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('')).join('')}
   </tbody></table></div>`;
 }
 function semCuadro(rows) {
@@ -2221,9 +2314,12 @@ function jornadas(rows) {
 const fotoMini = (r) => r?.foto && S.asis.urls?.[r.foto] ? `<a href="${S.asis.urls[r.foto]}" target="_blank" rel="noopener"><img class="asis-mini" src="${S.asis.urls[r.foto]}" alt="Foto"></a>` : '';
 const persona = id => /^u:/.test(id) ? { nombre: S.perfiles.find(p => p.user_id === id.slice(2))?.nombre || 'Oficina', sucursal_id: null, puesto: 'Oficina' } : S.personal.find(p => p.id === id) || { nombre: 'Empleado ' + id };
 const fmtHoras = x => { const hh = Math.floor(x), mm = Math.round((x - hh) * 60); return `${hh} h ${pad2(mm)} min`; };
+// Dónde marcó; si no es su sucursal, dice de cuál es. Quien firma en varias tiene un registro en cada una.
+const dondeMarco = r => { const p = persona(r.personal_id ?? 'u:' + r.user_id); const suya = !p.sucursal_id || p.sucursal_id === r.sucursal_id || S.personal.some(x => x.activo && x.nombre === p.nombre && x.sucursal_id === r.sucursal_id);
+  return h(sucNombre(r.sucursal_id)) + (suya ? '' : `<br><span class="muted small">Es de ${h(sucNombre(p.sucursal_id))}</span>`); };
 function vAsistencia() {
   if (!S.asis.rows && !S.asis.cargando) cargarAsis();
-  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || r.sucursal_id === S.asis.suc);
+  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || r.sucursal_id === S.asis.suc || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === S.asis.suc);
   const js = jornadas(rows); const hoyJ = jornadas((S.asis.rows || [])).filter(j => j.dia === hoy());
   const ahora = hoyJ.filter(j => j.abierta);
   const resumen = {}; js.forEach(j => { const o = resumen[j.personal_id] ||= { dias: new Set(), horas: 0, incompletas: 0 }; o.dias.add(j.dia); o.horas += j.horas; if (j.incompleta) o.incompletas++; });
@@ -2240,7 +2336,7 @@ function vAsistencia() {
    ${Object.entries(resumen).map(([pid, o]) => { const p = persona(/^u:/.test(pid) ? pid : +pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(sucNombre(p.sucursal_id))}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
   </tbody></table></div></section>
   <section class="panel"><div class="panel-h"><h2>Marcas</h2>${DEMO ? '' : '<span class="muted small">Toque una foto para verla grande</span>'}</div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
-   ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${h(sucNombre((p.e || p.s).sucursal_id))}</td>
+   ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${dondeMarco(p.e || p.s)}${p.e && p.s && p.e.sucursal_id !== p.s.sucursal_id ? `<br><span class="muted small">Salida en ${h(sucNombre(p.s.sucursal_id))}</span>` : ''}</td>
      <td>${p.e ? `<div class="asis-cel">${fotoMini(p.e)}<span>${fHora(p.e.en)}</span></div>` : '<span class="neg">Sin entrada</span>'}</td>
      <td>${p.s ? `<div class="asis-cel">${fotoMini(p.s)}<span${p.s.anticipada ? ' class="neg"' : ''}>${fHora(p.s.en)}${p.s.anticipada ? `<br><span class="pill bad">Salió antes</span> <span class="small">${h(p.s.motivo || '')}</span>` : ''}</span></div>` : (j.dia === hoy() ? '<span class="pill warn">Trabajando</span>' : '<span class="neg">Sin salida</span>')}</td>
      <td class="r">${p.e && p.s ? fmtHoras((new Date(p.s.en) - new Date(p.e.en)) / 3600000) : '—'}</td></tr>`).join('')).join('') || '<tr><td colspan="6" class="muted">Sin marcas en este período.</td></tr>'}
@@ -2427,6 +2523,8 @@ function office() {
   let groups = (S.perfil.rol === 'operaciones' && NAV_ENFOQUE[S.perfil.enfoque]) || NAV[S.perfil.rol];
   if (isOwner() && S.metasOk) groups = groups.map(([t, l]) => t === 'General' ? [t, l.flatMap(x => x[0] === 'metricas' ? [['metas', 'Metas'], x] : [x])] : [t, l]);
   if (S.perfil.rol === 'duena' && S.recOk) groups = groups.map(([t, l]) => t === 'Administración' ? [t, l.flatMap(x => x[0] === 'productos' ? [x, ['recetas', 'Recetas']] : [x])] : [t, l]);
+  // Ángel cuadra las sucursales: si su usuario es de operaciones, ve lo mismo que la dueña pero sin costos ni ajustes
+  if (S.perfil.rol === 'operaciones' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = [...groups, ['Cuadre', [['invsuc', 'Inventario sucursales'], ['semana', 'Cierre semanal']]]];
   // Ángel tiene permisos de dueña, pero también marca su entrada y salida
   if (S.perfil.rol === 'duena' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = groups.map(([t, l]) => t === 'Personal' ? [t, [...l, ['miasis', 'Mi asistencia']]] : [t, l]); if (!views[S.view]) S.view = groups[0][1][0][0];
   const counts = { armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
@@ -3088,6 +3186,7 @@ function renderModal() {
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
   if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
+  if (m.tipo === 'cintaSem') { el.innerHTML = htmlCintaSem(m); return; }
   if (m.tipo === 'cocina') { const y = el.querySelector('.lista-tbl')?.scrollTop || 0; el.innerHTML = htmlCocina(m); const w = el.querySelector('.lista-tbl'); if (w) w.scrollTop = y; return; }
   if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
   if (m.tipo === 'edIng') { el.innerHTML = htmlEdIng(m); return; }
@@ -3553,7 +3652,15 @@ document.addEventListener('click', async ev => {
       case 'merRechOk': { const nota = ($('rechnota')?.value || '').trim(); if (!nota) { $('recherr').innerHTML = '<div class="err">Escriba por qué la rechaza.</div>'; return; }
         await rpc('revisar_merma', { p_id: +v, p_aprobar: false, p_nota: nota }); S.modal = null; renderModal(); toast('Merma rechazada.');
         S.mer.pend = S.mer.pend.filter(x => x.id !== +v); S.merPend = S.mer.pend.length; S.mer.hist = null; await cargarOficina(); return; }
-      case 'invSuc': S.inv.suc = v; S.inv.vals = {}; S.inv.buscar = ''; break;
+      case 'invSuc': S.inv.suc = v; S.inv.neg = false; S.inv.vals = {}; S.inv.buscar = ''; break;
+      case 'invNeg': S.inv.neg = !S.inv.neg; break;
+      case 'csAbrir': csAbrir(false); return;
+      case 'csVer': csAbrir(true); return;
+      case 'csFotoDel': S.modal.fotos.splice(+v, 1); renderModal(); return;
+      case 'csLeer': await csLeer(); return;
+      case 'csGuardar': await csGuardar(false); return;
+      case 'csQuitar': await csGuardar(true); return;
+      case 'csTodo': S.sem.csTodo = v === '1'; break;
       case 'invTodos': S.inv.todos = v === '1'; break;
       case 'invGuardar': { const I = S.inv; const conteos = Object.entries(I.vals).filter(([, x]) => x !== '').map(([pid, x]) => ({ producto_id: +pid, cantidad: +x }));
         if (!conteos.length) return; if (!I.motivo.trim()) { toast('Escriba el motivo del ajuste.'); $('invmotivo')?.focus(); return; }
@@ -3646,6 +3753,7 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.pcm) { S.modal[ev.target.dataset.pcm] = ev.target.value; return; }
   if (ev.target.dataset.pcmc) { const [i, c] = ev.target.dataset.pcmc.split('|'); S.modal.pcob[+i][c] = ev.target.value; return; }
   if (ev.target.dataset.cta) { S.modal[ev.target.dataset.cta] = ev.target.value; return; }
+  if (ev.target.dataset.cs) { const k = ev.target.dataset.cs, v = ev.target.value; if (k === 'total') S.modal.total = v; else { const n = v.replace(',', '.').replace(/[^\d.]/g, ''); if (n !== v) ev.target.value = n; S.modal.items[+k].cantidad = isNaN(+n) ? '' : n; } return; }
   if (ev.target.id === 'cccinta') { S.modal.cinta = ev.target.value; return; }
   if (ev.target.dataset.inv) { const pid = ev.target.dataset.inv; const v = ev.target.value.replace(/\D/g, '').slice(0, 5); ev.target.value = v; const I = S.inv; if (v === '') delete I.vals[pid]; else I.vals[pid] = v;
     const n = S.exist[I.suc]?.[pid] || 0; const d = v === '' ? null : +v - n; const c1 = $('invd-' + pid); if (c1) c1.innerHTML = difInv(d); const c2 = $('invv-' + pid); if (c2) c2.innerHTML = d ? moneyS(d * (S.costos[pid] || 0)) : '<span class="muted">—</span>';
@@ -3670,6 +3778,7 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.ei && S.modal?.tipo === 'edIng') { S.modal.q[ev.target.dataset.ei] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
+  if (ev.target.id === 'csfoto' || ev.target.id === 'csfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await csFotos(files); return; }
   if (ev.target.id === 'cocfoto' || ev.target.id === 'cocfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerCocina(files); return; }
   if (ev.target.dataset?.coc && S.modal?.tipo === 'cocina') { await cocCambio(ev.target.dataset.coc, ev.target); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
