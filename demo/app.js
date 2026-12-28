@@ -869,8 +869,8 @@ function htmlLista(m) {
     : m.err ? `<div class="err">${h(m.err)}</div>`
     : `
      <div class="tbl-wrap lista-tbl"><table><thead><tr><th></th><th>En la lista dice</th><th>Producto</th><th class="r">Cantidad</th></tr></thead><tbody>
-     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''}${it.creando ? ' disabled' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td><input class="li-prod" list="li-prods" data-li="pid|${i}" value="${h(S.P[it.pid]?.nombre || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Producto para ${h(it.texto)}"></td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
-     </tbody></table></div><datalist id="li-prods">${activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
+     ${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-li="usar|${i}" ${it.usar ? 'checked' : ''}${it.creando ? ' disabled' : ''} aria-label="Usar ${h(it.texto)}"></td><td>${h(it.texto)}${it.detalle ? `<br><span class="muted small">${h(it.detalle)}</span>` : ''}</td><td>${pickHTML('li', i, it, it.pid, m.destino === 'inv' ? null : ingProv())}</td><td class="r"><input data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" style="width:70px;text-align:right" aria-label="Cantidad de ${h(it.texto)}"></td></tr>`).join('')}
+     </tbody></table></div>${datalistProds('li-prods')}${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide" role="dialog" aria-modal="true" aria-label="${m.destino === 'inv' ? 'Inventario con foto' : 'Lista en papel'}"><h2>${m.destino === 'inv' ? 'Inventario de ' + h(sucNombre(m.suc)) + ' con foto' : 'Lista en papel'}</h2>${fotos}${cuerpo}
    <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">${m.leyendo ? 'Cancelar' : 'Cerrar'}</button>${!m.leyendo && !m.err ? `<button class="btn primary" data-act="listaPoner" id="listabtn" ${n ? '' : 'disabled'}>${m.destino === 'inv' ? `Poner ${n} en Contado` : `Poner ${n} en el carrito`}</button>` : ''}</div></div></div>`;
 }
@@ -881,12 +881,15 @@ function granel(texto) {
   for (const [re, u] of GRANEL) { const m = t.match(re); if (m) { const resto = t.slice(m[0].length).replace(/^[\s\-–.:]+/, '').replace(/^de\s+/i, '').trim(); if (resto.length >= 2 && !/^(basura|papel|pl[aá]stic|hielo|regalo|\d)/i.test(resto)) return { nombre: resto, unidad: u }; } }
   return null;
 }
+function nombreLeido(texto) {
+  const gr = granel(texto); let nombre = gr ? gr.nombre : String(texto || '').replace(/\s+/g, ' ').trim().replace(/^\d{4,}\s+(?=\S*[a-záéíóúñ])/i, ''); // sin el código del proveedor
+  if (nombre && (nombre === nombre.toUpperCase() || /^[a-záéíóúñ]/.test(nombre))) nombre = nombre.charAt(0).toUpperCase() + (nombre === nombre.toUpperCase() ? nombre.slice(1).toLowerCase() : nombre.slice(1));
+  return { nombre: gr ? nombre + ' (' + gr.unidad + ')' : nombre, gr };
+}
 // Producto que no está en el catálogo: se crea con el nombre leído (categoría según el proveedor o lo demás de la foto)
 async function crearLeido(texto, prov, vecinos = [], mp = false) {
-  const gr = granel(texto); let nombre = gr ? gr.nombre : String(texto || '').replace(/\s+/g, ' ').trim(); if (nombre.length < 2) throw new Error('El nombre leído es muy corto. Elija el producto.');
-  if (nombre === nombre.toUpperCase() || /^[a-záéíóúñ]/.test(nombre)) nombre = nombre.charAt(0).toUpperCase() + (nombre === nombre.toUpperCase() ? nombre.slice(1).toLowerCase() : nombre.slice(1));
-  if (gr) nombre += ' (' + gr.unidad + ')';
-  const ya = S.prods.find(p => norm(p.nombre) === norm(nombre)); if (ya) return ya.id;
+  const { nombre, gr } = nombreLeido(texto); if (nombre.length < 2) throw new Error('El nombre leído es muy corto. Elija el producto.');
+  const ya = S.prods.find(p => norm(p.nombre) === norm(nombre)); if (ya) { if (!ya.activo) throw new Error('“' + ya.nombre + '” ya existe, pero está desactivado. Actívelo en Productos.'); return ya.id; }
   const cuenta = {}; const sumar = c => { if (c && (!mp || S.cats.find(x => x.id === c)?.materia_prima)) cuenta[c] = (cuenta[c] || 0) + 1; };
   if (prov) S.pp.filter(x => x.proveedor_id === prov).forEach(x => sumar(S.P[x.producto_id]?.categoria_id));
   vecinos.forEach(pid => sumar(S.P[pid]?.categoria_id));
@@ -895,15 +898,6 @@ async function crearLeido(texto, prov, vecinos = [], mp = false) {
   const p = { id, nombre, categoria_id: cat, por_paquete: S.cats.find(c => c.id === cat)?.paquete_default || 1, activo: true };
   if (gr) { const { error } = await sb.from('productos').update({ libre: true }).eq('id', id); if (!error) p.libre = true; }
   S.prods.push(p); S.P[id] = p; return id;
-}
-async function liCrear(i) {
-  const m = S.modal; const it = m.items[i]; if (!it || it.creando) return;
-  it.creando = true; renderModal();
-  try { const vec = m.items.filter(x => x.pid).map(x => +x.pid);
-    it.pid = await crearLeido(it.texto, m.destino === 'inv' ? null : ingProv(), vec, m.destino === 'inv' && vec.some(pid => esMP(S.P[pid])));
-    it.usar = true; toast('Producto nuevo en el catálogo: ' + S.P[it.pid].nombre); }
-  catch (e) { it.usar = false; toast(errMsg(e)); }
-  it.creando = false; if (S.modal === m) renderModal();
 }
 function listaPoner() {
   const m = S.modal; let n = 0;
@@ -950,16 +944,56 @@ function facDifs() {
   if ((L.items || []).length) {
     const ids = new Set([...Object.keys(fac), ...Object.keys(S.ing.qty).filter(k => +S.ing.qty[k] > 0)].map(Number));
     for (const pid of ids) { const a = fac[pid] || 0, b = +S.ing.qty[pid] || 0; if (a !== b) out.push(`${h(S.P[pid]?.nombre || 'Producto ' + pid)}: factura ${a}, contado ${b}`); }
-    // Lo que la lectura no reconoció: se elige el producto aquí y la diferencia falsa desaparece
-    const sin = (L.items || []).map((it, i) => [it, i]).filter(([it]) => it.producto_id == null && !it.ignorar);
-    if (sin.length) {
-      const mios = new Set(S.pp.filter(x => x.proveedor_id === prov).map(x => x.producto_id));
-      const ord = activos().slice().sort((a, b) => (mios.has(b.id) - mios.has(a.id)) || a.nombre.localeCompare(b.nombre));
-      const opts = '<option value="">¿Qué producto es?</option>' + ord.map(p => `<option value="${p.id}">${h(p.nombre)}${mios.size && mios.has(p.id) ? ' ★' : ''}</option>`).join('') + '<option value="nuevo">+ Crear producto nuevo</option><option value="no">No es de este ingreso</option>';
-      out.push('<b>Sin identificar</b> (elija cuál es):' + sin.map(([it, i]) => `<div class="fac-sin"><span>“${h(it.texto)}”${it.cantidad != null ? ' · ' + it.cantidad : ''}</span><select data-facit="${i}" aria-label="Producto para ${h(it.texto)}">${opts}</select></div>`).join(''));
-    }
+    const sin = (L.items || []).filter(it => it.producto_id == null && !it.ignorar).length;
+    if (sin) out.push(`${sin} ${sin === 1 ? 'producto' : 'productos'} de la factura sin identificar`);
   }
   return out;
+}
+/* ---------- Relacionar lo que dice el papel con el catálogo: lo elegido antes, lo parecido, buscar, o crear nuevo ---------- */
+const RUIDO = new Set('de del la el los las con sin para por und unidad unidades paq paquete caja cajas bolsa fardo variedad grande pequeno gramos onzas'.split(' '));
+const palabras = t => norm(t).split(/[^a-z0-9]+/).filter(x => x.length > 2 && !/^\d/.test(x) && !RUIDO.has(x)).map(x => x.length > 4 ? x.replace(/(es|s)$/, '') : x).map(x => x.replace(/(.)\1+/g, '$1'));
+function parecidos(texto, prov) {
+  const T = palabras(texto); if (!T.length) return [];
+  const casa = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
+  return activos().map(p => { const P = palabras(p.nombre); const n = P.filter(x => T.some(t => casa(t, x))).length; return { p, v: n ? n / P.length + n / T.length + (S.pp.some(x => x.proveedor_id === prov && x.producto_id === p.id) ? .3 : 0) : 0 }; })
+    .filter(x => x.v >= .6).sort((a, b) => b.v - a.v || a.p.nombre.localeCompare(b.p.nombre)).slice(0, 3).map(x => x.p);
+}
+// Lo que se eligió en facturas anteriores del mismo proveedor: la próxima vez entra solo
+function recordados(prov) {
+  const out = {}; if (!prov) return out;
+  for (const f of S.facturas || []) { if (f.proveedor_id !== prov || f.estado_pago === 'anulada') continue;
+    for (const it of f.lectura?.items || []) { const k = clavePlato(it.texto); if (!k || !S.P[it.producto_id]?.activo) continue; if (!out[k] || (it.elegido && !out[k].elegido)) out[k] = { pid: it.producto_id, elegido: !!it.elegido }; } }
+  return out;
+}
+function pickHTML(dst, i, it, pid, prov) {
+  const lista = dst === 'fac' ? 'fac-prods' : 'li-prods', nom = it.nom || it.texto;
+  const campo = `<input class="li-prod" list="${lista}" data-${dst === 'fac' ? `facit="${i}"` : `li="pid|${i}"`} value="${h(S.P[pid]?.nombre || it.nom || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Producto para ${h(it.texto)}">`;
+  if (pid) return campo;
+  return campo + `<div class="pick">${parecidos(nom, prov).map(p => `<button class="chip" data-act="pkSug" data-v="${dst}|${i}|${p.id}">¿${h(p.nombre)}?</button>`).join('')}<button class="linkbtn" data-act="pkCrear" data-v="${dst}|${i}" ${it.creando ? 'disabled' : ''}>${it.creando ? 'Creando…' : `+ Crear “${h(nombreLeido(nom).nombre)}”`}</button></div>`;
+}
+const datalistProds = id => `<datalist id="${id}">${activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>`;
+function facProdHTML() {
+  const L = S.ing.fac?.lectura; if (!L?.legible || !(L.items || []).length) return '';
+  const T = L.items.map((it, i) => [it, i]), sin = T.filter(([it]) => it.producto_id == null && !it.ignorar), ya = T.filter(([it]) => it.producto_id != null || it.ignorar), prov = ingProv();
+  const fila = ([it, i]) => `<tr class="${it.producto_id == null && !it.ignorar ? 'lista-sin' : ''}"><td>${h(it.texto)}${it.cantidad != null ? `<br><span class="muted small">${h(it.cantidad)} u</span>` : ''}</td><td>${it.ignorar ? `<span class="muted">No es de este ingreso</span> <button class="linkbtn" data-act="facNo" data-v="${i}">Usar</button>` : pickHTML('fac', i, it, it.producto_id, prov) + (it.producto_id == null ? `<button class="linkbtn" data-act="facNo" data-v="${i}">No es de este ingreso</button>` : '')}</td></tr>`;
+  const tabla = a => `<div class="tbl-wrap"><table class="fac-prod"><tbody>${a.map(fila).join('')}</tbody></table></div>`;
+  return `${sin.length ? `<div class="stack" style="gap:6px"><b>¿Qué producto es?</b>${tabla(sin)}</div>` : ''}${ya.length ? `<details class="fac-ya"${S.ing.fac.verYa ? ' open' : ''}><summary><b>Productos reconocidos</b> <span class="muted small">${ya.length}</span></summary>${tabla(ya)}</details>` : ''}${datalistProds('fac-prods')}`;
+}
+const pickItem = (dst, i) => dst === 'fac' ? S.ing.fac?.lectura?.items?.[+i] : S.modal?.tipo === 'lista' ? S.modal.items[+i] : null;
+const pickRef = dst => { if (dst === 'fac') facRefrescar(); else if (S.modal?.tipo === 'lista') renderModal(); };
+function pickPoner(dst, it, pid) { it.nom = ''; if (dst === 'fac') { it.producto_id = pid; it.elegido = true; } else { it.pid = pid || ''; if (pid && it.cant !== '') it.usar = true; if (!pid) it.usar = false; } }
+function pickEscrito(dst, i, texto) {
+  const it = pickItem(dst, i); if (!it) return; const t = norm(texto.trim()), p = t ? activos().find(x => norm(x.nombre) === t) : null;
+  if (p) pickPoner(dst, it, p.id); else { pickPoner(dst, it, dst === 'fac' ? null : ''); it.nom = texto.trim(); }
+  setTimeout(() => pickRef(dst), 250); // si justo tocó un botón de esa fila, que el toque alcance a llegar
+}
+async function pickCrear(dst, i) {
+  const it = pickItem(dst, i); if (!it || it.creando) return; const m = S.modal, inv = dst === 'li' && m.destino === 'inv';
+  it.creando = true; pickRef(dst);
+  try { const vec = (dst === 'fac' ? S.ing.fac.lectura.items.map(x => x.producto_id) : m.items.map(x => x.pid)).filter(Boolean).map(Number);
+    const pid = await crearLeido(it.nom || it.texto, inv ? null : ingProv(), vec, inv && vec.some(x => esMP(S.P[x]))); pickPoner(dst, it, pid); toast('Producto nuevo en el catálogo: ' + h(S.P[pid].nombre)); }
+  catch (e) { toast(h(errMsg(e))); }
+  it.creando = false; pickRef(dst);
 }
 function facDifHTML() {
   const F = S.ing.fac; if (!F.lectura) return '';
@@ -989,7 +1023,7 @@ function preciosHTML(L, vals, key) {
 const preciosCambios = (L, vals) => { const leidos = preciosLeidos(L);
   return Object.keys(leidos).map(pid => [+pid, Math.round(numFac(vals[pid] ?? leidos[pid]) * 10000) / 10000]).filter(([pid, v]) => v > 0 && (S.costos[pid] == null || Math.abs(v - S.costos[pid]) > 0.00005)); };
 async function aplicarPrecios(cambios) { for (const [pid, v] of cambios) { await rpc('cambiar_costo', { p_producto: pid, p_costo: v }); S.costos[pid] = v; } return cambios.length; }
-function facRefrescar() { const pr = $('facprecios'); if (pr && S.ing.fac?.lectura) pr.innerHTML = preciosHTML(S.ing.fac.lectura, S.ing.fac.precios ||= {}, 'ing'); const d = $('facdif'); if (d) d.innerHTML = facDifHTML(); const b = $('ingbtn'); if (b) b.outerHTML = ingBoton(); }
+function facRefrescar() { const pd = $('facprods'); if (pd) { S.ing.fac.verYa = !!pd.querySelector('.fac-ya[open]'); pd.innerHTML = facProdHTML(); } const pr = $('facprecios'); if (pr && S.ing.fac?.lectura) pr.innerHTML = preciosHTML(S.ing.fac.lectura, S.ing.fac.precios ||= {}, 'ing'); const d = $('facdif'); if (d) d.innerHTML = facDifHTML(); const b = $('ingbtn'); if (b) b.outerHTML = ingBoton(); }
 function facBox() {
   const F = (S.ing.fac ||= facVacia());
   return `<div class="panel stack fac-box">
@@ -1002,6 +1036,7 @@ function facBox() {
    ${F.fotos.length && !F.subiendo && !F.leyendo ? `<div><button class="btn" data-act="facLeer">${F.lectura ? 'Volver a leer' : 'Leer factura'}</button></div>` : ''}
    ${F.leyendo ? '<div class="flash warn small">Leyendo la factura…</div>' : ''}
    ${F.err ? `<div class="err">${h(F.err)}</div>` : ''}
+   <div id="facprods">${facProdHTML()}</div>
    <div id="facdif">${facDifHTML()}</div>
    ${isOwner() && F.lectura?.legible ? `<div id="facprecios">${preciosHTML(F.lectura, F.precios ||= {}, 'ing')}</div>` : ''}
    <div class="row" style="align-items:flex-end">
@@ -1038,7 +1073,8 @@ async function facLeer() {
     if (error) throw error;
     if (data.error) F.err = data.error + ' Puede escribir los datos a mano.';
     else {
-      const L = data.lectura; F.lectura = L;
+      const L = data.lectura; F.lectura = L; const mem = recordados(ingProv());
+      for (const it of L.items || []) { const r = mem[clavePlato(it.texto)]; if (r && (it.producto_id == null || r.elegido)) { it.producto_id = r.pid; it.elegido = r.elegido; } }
       if (L.numero && !F.numero) F.numero = L.numero;
       if (L.fecha && esFecha(L.fecha)) F.fecha = L.fecha;
       if (L.total != null && !F.total) F.total = (+L.total).toFixed(2);
@@ -3284,6 +3320,9 @@ document.addEventListener('click', async ev => {
       case 'ingQuitar': delete S.ing.qty[v]; break;
       case 'facDel': S.ing.fac.fotos.splice(+v, 1); break;
       case 'facLeer': await facLeer(); return;
+      case 'pkSug': { const [d, i, p] = v.split('|'); const it = pickItem(d, i); if (it) { pickPoner(d, it, +p); pickRef(d); } return; }
+      case 'pkCrear': { const [d, i] = v.split('|'); await pickCrear(d, i); return; }
+      case 'facNo': { const it = pickItem('fac', v); if (it) { it.ignorar = !it.ignorar; facRefrescar(); } return; }
       case 'facForma': S.ing.fac.forma = v; break;
       case 'facVer': await facAbrir(+v); return;
       case 'facQuitar': { const m = S.modal; confirmar('Quitar de bodega', `Se quitan de bodega los productos que entraron con la factura <b>${h(m.f.numero || 'sin número')}</b>.`, 'Quitar de bodega', async () => { const neg = await facQuitarRpc(m.f.id); toast('Quitado de bodega.' + neg); await cargarOficina(); }, true); return; }
@@ -3783,12 +3822,11 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.coc && S.modal?.tipo === 'cocina') { await cocCambio(ev.target.dataset.coc, ev.target); return; }
   if (ev.target.id === 'inglista' || ev.target.id === 'inglistacam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files); return; }
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
-    if (c === 'usar' && ev.target.checked && !it.pid) { await liCrear(+i); return; }
-    if (c === 'usar') it.usar = ev.target.checked; else if (c === 'pid') { const t = norm(ev.target.value.trim()); const p = activos().find(x => norm(x.nombre) === t); it.pid = p ? p.id : ''; if (it.pid && it.cant !== '') it.usar = true; } else it.cant = ev.target.value.replace(/[^\d.]/g, '');
+    if (c === 'usar' && ev.target.checked && !it.pid) { ev.target.checked = false; toast('Primero elija el producto o toque Crear.'); ev.target.closest('tr')?.querySelector('.li-prod')?.focus(); return; }
+    if (c === 'pid') { pickEscrito('li', i, ev.target.value); return; }
+    if (c === 'usar') it.usar = ev.target.checked; else it.cant = ev.target.value.replace(/[^\d.]/g, '');
     renderModal(); return; }
-  if (ev.target.dataset?.facit != null && S.ing.fac?.lectura) { const it = S.ing.fac.lectura.items?.[+ev.target.dataset.facit]; if (!it) return;
-    if (ev.target.value === 'nuevo') { try { it.producto_id = await crearLeido(it.texto, ingProv(), (S.ing.fac.lectura.items || []).map(x => x.producto_id).filter(x => x != null)); it.elegido = true; toast('Producto nuevo en el catálogo: ' + S.P[it.producto_id].nombre); } catch (e) { toast(errMsg(e)); } facRefrescar(); return; }
-    if (ev.target.value === 'no') it.ignorar = true; else if (ev.target.value) { it.producto_id = +ev.target.value; it.elegido = true; } facRefrescar(); return; }
+  if (ev.target.dataset?.facit != null && S.ing.fac?.lectura) { pickEscrito('fac', ev.target.dataset.facit, ev.target.value); return; }
   if (ev.target.id === 'faccam' || ev.target.id === 'facarch') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await facSubir(files); return; }
   if (ev.target.id === 'fcam' || ev.target.id === 'fgal') {
     const files = [...(ev.target.files || [])]; ev.target.value = ''; if (!files.length) return;
