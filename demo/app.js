@@ -297,13 +297,15 @@ function recargar() {
 function filaSemana(r) {
   const n = r.dias_cerrados || 0;
   const ent = r.ent.map(x => +x || 0), ven = r.ven.map(x => +x || 0);
-  const entT = sum(ent), venT = sum(ven), merma = +r.merma || 0;
+  const extra = +r.extra || 0;   // lo que descontó la cinta semanal además de las diarias (SQL 47)
+  const entT = sum(ent), venT = sum(ven) + extra, merma = +r.merma || 0;
   const esperado = r.ini + entT - venT - merma;          // lo que debía quedar
   const contado = r.contado ?? esperado;                 // inventario final: incluye los conteos de supervisión y ajustes
-  return { ...r, ent, ven, n, entT, venT, entTodo: entT, merma, esperado, contado, dif: contado - esperado };
+  return { ...r, ent, ven, n, extra, entT, venT, entTodo: entT, merma, esperado, contado, dif: contado - esperado };
 }
-/* ---------- Cinta semanal (SQL 46): se compara con la suma de los cierres diarios. No descuenta nada ---------- */
+/* ---------- Cinta semanal (SQL 46): se compara con la suma de los cierres diarios. Con el SQL 47 descuenta lo que falte ---------- */
 async function cargarCintaSem(suc, lun) {
+  S.sem.cie = await sb.rpc('cierre_semana', { p_sucursal: suc, p_lunes: lun }).then(r => r.error ? null : r.data, () => null);
   const C = S.sem.cs = { ok: false, fila: null, items: [], platos: [] };
   const { data, error } = await sb.from('cintas_semana').select('*').eq('sucursal_id', suc).eq('lunes', lun);
   if (error) return; C.ok = true; C.fila = (data || [])[0] || null; if (!C.fila) return;
@@ -330,19 +332,76 @@ function compararCintaSem(cinta, cierres, items, platos) {
 }
 function cintaSemHTML() {
   const C = S.sem.cs; if (!C?.ok) return '';
-  const L = S.sem.lunes, cs = S.sem.cierres || [], f = C.fila;
-  if (!f) return `<section class="panel"><div class="row" style="justify-content:space-between"><h2>Comparar con la cinta semanal</h2><button class="btn primary" data-act="csAbrir">Agregar cinta semanal</button></div></section>`;
+  const L = S.sem.lunes, cs = S.sem.cierres || [], f = C.fila, X = S.sem.cie, puede = !X || X.puede;
+  if (!f) return `<section class="panel"><div class="row" style="justify-content:space-between"><h2>${X ? 'Cinta semanal' : 'Comparar con la cinta semanal'}</h2>${puede ? '<button class="btn primary" data-act="csAbrir">Agregar cinta semanal</button>' : ''}</div></section>`;
   const G = compararCintaSem(f.lectura, cs, C.items, C.platos), malas = G.filter(g => g.dif), ver = S.sem.csTodo ? G : malas;
   const dias = sum(cs.map(c => c.cinta_total)), dif = f.total == null ? null : +(dias - +f.total).toFixed(2);
   const faltan = DAYS.map((_, i) => addDays(L, i)).filter(d => d <= hoy() && !cs.some(c => c.fecha === d));
   const signo = d => `<b class="${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${nTx(d)}</b>`;
-  return `<section class="panel stack" id="cintasem"><div class="panel-h" style="margin:0"><h2>Cinta semanal</h2><div class="row"><button class="btn" data-act="csVer">Ver o corregir</button><button class="btn" data-act="csAbrir">Leer otra vez</button></div></div>
+  return `<section class="panel stack" id="cintasem"><div class="panel-h" style="margin:0"><h2>Cinta semanal</h2>${puede ? '<div class="row"><button class="btn" data-act="csVer">Ver o corregir</button><button class="btn" data-act="csAbrir">Leer otra vez</button></div>' : ''}</div>
    <div class="kpis"><div class="kpi"><span class="muted">Cinta semanal</span><b class="num">${f.total == null ? '—' : money(+f.total)}</b></div><div class="kpi"><span class="muted">Suma de los cierres</span><b class="num">${money(dias)}</b><span class="muted">${cs.length} ${cs.length === 1 ? 'día' : 'días'}</span></div>
     <div class="kpi ${dif ? 'bad' : ''}"><span class="muted">Diferencia</span><b class="num">${dif == null ? '—' : dif ? moneyS(dif) : 'Cuadra'}</b></div><div class="kpi ${malas.length ? 'bad' : ''}"><span class="muted">Productos que no cuadran</span><b class="num">${malas.length}</b><span class="muted">de ${G.length}</span></div></div>
-   ${faltan.length ? `<div class="flash warn small">Sin cierre: <b>${faltan.map(fFecha).join(', ')}</b>. Lo vendido esos días no se ha descontado.</div>` : ''}
+   ${faltan.length ? `<div class="flash warn small">Sin cierre: <b>${faltan.map(fFecha).join(', ')}</b>. ${X?.descuenta ? 'Lo vendido se descontó con la cinta semanal.' : 'Lo vendido esos días no se ha descontado.'}</div>` : ''}
+   ${X ? cieCintaHTML(X) : ''}
    <div class="seg2" role="group" aria-label="Productos"><button data-act="csTodo" data-v="0" aria-pressed="${!S.sem.csTodo}">Solo diferencias</button><button data-act="csTodo" data-v="1" aria-pressed="${!!S.sem.csTodo}">Todos</button></div>
    ${ver.length ? `<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Semanal</th><th class="r">Diarias</th><th class="r">Dif.</th></tr></thead><tbody>${ver.map(g => `<tr><td>${h(g.nombre)}${g.prods.length && g.textos.length ? `<br><span class="muted small">${h(g.textos.join(' · '))}</span>` : ''}</td><td class="r">${nTx(g.sem)}</td><td class="r">${nTx(g.dia)}</td><td class="r">${g.dif ? signo(g.dif) : '<span class="muted">0</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="note">Todo cuadra con los cierres diarios.</div>'}
   </section>`;
+}
+// Lo que descontó la cinta semanal, los platos sin receta y lo que hay que revisar (SQL 47)
+function cieCintaHTML(X) {
+  if (!X.descuenta) return `<div class="flash warn row" style="justify-content:space-between"><span>Esta cinta todavía no descuenta del inventario.</span>${X.puede ? '<button class="btn primary" data-act="csRecalc">Descontar</button>' : ''}</div>`;
+  const e = (X.extra || []).filter(x => +x.extra > 0), pend = X.pendientes || [], nom = p => h(S.P[p]?.nombre || 'Producto ' + p);
+  return `${e.length ? `<details class="cie-det"><summary><b>Descontó del inventario</b> <span class="muted small">${e.length} ${e.length === 1 ? 'producto' : 'productos'}, lo que no estaba en las diarias</span></summary><div class="tbl-wrap" style="max-height:50vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Semanal</th><th class="r">Ya en diarias</th><th class="r">Descontó</th></tr></thead><tbody>${e.map(x => `<tr><td>${nom(x.producto_id)}${x.sucursal_id !== S.sem.suc ? ` <span class="muted small">${h(sucNombre(x.sucursal_id))}</span>` : ''}</td><td class="r">${nTx(x.semana)}</td><td class="r">${nTx(x.dias)}</td><td class="r"><b>${nTx(x.extra)}</b></td></tr>`).join('')}</tbody></table></div></details>` : ''}
+   ${pend.length ? `<div class="flash warn stack" style="gap:8px"><div class="row" style="justify-content:space-between"><b>Pendientes: ${pend.length} sin receta</b>${X.puede ? '<button class="btn" data-act="csRecalc">Volver a calcular</button>' : ''}</div><div class="cie-pend">${pend.map((p, i) => `<span>${h(p.nombre)} <b>${nTx(p.cantidad)}</b>${isOwner() && S.recOk ? ` <button class="linkbtn" data-act="csReceta" data-v="${i}">Agregar receta</button>` : ''}</span>`).join('')}</div></div>` : ''}
+   ${(X.mitad || []).length ? `<div class="flash warn small">Se contaron entre semana, revise su diferencia: <b>${X.mitad.map(nom).join(', ')}</b>.</div>` : ''}`;
+}
+// Conteo físico que cierra la semana: lo que debía haber contra lo contado
+function conteoSemHTML() {
+  const X = S.sem.cie; if (!X) return ''; const K = X.conteo;
+  if (!K) return `<section class="panel"><div class="row" style="justify-content:space-between"><h2>Conteo de la sucursal</h2>${X.puede ? '<button class="btn primary" data-act="ctAbrir">Agregar conteo</button>' : ''}</div></section>`;
+  const F = K.items.map(x => ({ ...x, dif: x.contado - x.debia, $: (x.contado - x.debia) * (S.costos[x.producto_id] || 0), nombre: S.P[x.producto_id]?.nombre || 'Producto ' + x.producto_id })).sort((a, b) => a.dif - b.dif || a.nombre.localeCompare(b.nombre));
+  const falta = F.filter(x => x.dif < 0), sobra = F.filter(x => x.dif > 0), ver = S.sem.ctTodo ? F : F.filter(x => x.dif), O = isOwner();
+  const kpi = (t, l, cls) => `<div class="kpi ${l.length ? cls : ''}"><span class="muted">${t}</span><b class="num">${l.length ? (cls ? '' : '+') + sum(l.map(x => x.dif)) : 0}</b><span class="muted">${l.length} ${l.length === 1 ? 'producto' : 'productos'}${O && l.length ? ' · ' + moneyS(sum(l.map(x => x.$))) : ''}</span></div>`;
+  return `<section class="panel stack" id="conteosem"><div class="panel-h" style="margin:0"><h2>Conteo de la sucursal</h2>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>
+   <span class="muted small">Contado el ${fFecha(K.fecha)} · ${h(K.por)}</span>
+   ${!S.sem.cs?.fila ? '<div class="flash warn small">Falta la cinta semanal: lo que debía quedar puede salir más alto.</div>' : ''}
+   <div class="kpis">${kpi('Faltante', falta, 'bad')}${kpi('Sobrante', sobra, '')}<div class="kpi"><span class="muted">Cuadran</span><b class="num">${F.length - falta.length - sobra.length}</b><span class="muted">de ${F.length} contados</span></div></div>
+   <div class="seg2" role="group" aria-label="Productos contados"><button data-act="ctTodo" data-v="0" aria-pressed="${!S.sem.ctTodo}">Solo diferencias</button><button data-act="ctTodo" data-v="1" aria-pressed="${!!S.sem.ctTodo}">Todos</button></div>
+   ${ver.length ? `<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Debía haber</th><th class="r">Contado</th><th class="r">Dif.</th>${O ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>${ver.map(x => `<tr><td>${h(x.nombre)}</td><td class="r ${x.debia < 0 ? 'neg' : ''}">${x.debia}</td><td class="r">${x.contado}</td><td class="r">${difInv(x.dif)}</td>${O ? `<td class="r">${x.dif ? moneyS(x.$) : '<span class="muted">—</span>'}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="note">Todo lo contado cuadra.</div>'}
+  </section>`;
+}
+function ctAbrir() {
+  const K = S.sem.cie?.conteo, L = S.sem.lunes, sab = addDays(L, 5);
+  S.modal = { tipo: 'lista', destino: 'sem', suc: S.sem.suc, L, fecha: K?.fecha || (sab <= hoy() ? sab : hoy()), guardado: !!K, leyendo: false, busy: false, err: '', fotos: [], obs: '',
+    items: (K?.items || []).map(x => ({ texto: '', detalle: '', pid: x.producto_id, cant: String(x.contado), usar: true })).sort((a, b) => (S.P[a.pid]?.nombre || '').localeCompare(S.P[b.pid]?.nombre || '')) };
+  renderModal();
+}
+const ctVale = it => !!it.pid && /^\d+$/.test(it.cant);
+const ctRepes = m => { const n = {}; m.items.filter(ctVale).forEach(it => { n[it.pid] = (n[it.pid] || 0) + 1; }); return n; };
+function ctBoton(m) { const n = m.items.filter(ctVale).length; return m.busy ? 'Guardando…' : n ? `Guardar conteo (${n})` : 'Guardar conteo'; }
+function htmlConteoSem(m) {
+  const rep = ctRepes(m), dias = DAYS.map((_, i) => addDays(m.L, i)).filter(f => f <= hoy());
+  return `<div class="overlay"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Conteo de la sucursal"><h2>Conteo · ${h(sucNombre(m.suc))}</h2>
+   <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field"><label for="ctfecha">Contado el</label><select id="ctfecha" data-ct="fecha">${dias.map(f => `<option value="${f}"${f === m.fecha ? ' selected' : ''}>${fFecha(f)}</option>`).join('')}</select></div>
+    ${m.leyendo ? '' : `<div class="field"><label for="ctcol">Columna de la hoja</label><input id="ctcol" data-key="inv.columna" value="${h(S.inv.columna || '')}" placeholder="Opcional" autocomplete="off"></div><label class="btn ing-lista-btn" for="ctcam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="ctfoto">Subir foto</label><input type="file" id="ctcam" accept="image/*" capture="environment" hidden><input type="file" id="ctfoto" accept="image/*" multiple hidden>`}</div>
+   ${m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la hoja"></div>`).join('')}</div>` : ''}
+   ${m.leyendo ? '<div class="flash warn">Leyendo la hoja… tarda unos segundos.</div>' : `<input data-ct="add" list="li-prods" placeholder="+ Agregar producto…" autocomplete="off" aria-label="Agregar producto al conteo">
+   ${m.items.length ? `<div class="tbl-wrap lista-tbl ct-tbl"><table><thead><tr><th>Producto</th><th class="r">Contado</th><th></th></tr></thead><tbody>${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td>${it.texto ? `<span class="muted small">${h(it.texto)}${it.detalle ? ' · ' + h(it.detalle) : ''}</span><br>` : ''}${pickHTML('li', i, it, it.pid, null)}${rep[it.pid] > 1 ? ' <span class="pill warn">Repetido</span>' : ''}</td><td class="r"><input class="pack-in" data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" placeholder="?" aria-label="Contado de ${h(S.P[it.pid]?.nombre || it.texto)}"></td><td><button class="carro-x" data-act="ctQuitarFila" data-v="${i}" aria-label="Quitar ${h(S.P[it.pid]?.nombre || it.texto)}">×</button></td></tr>`).join('')}</tbody></table></div>` : ''}${datalistProds('li-prods')}${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end">${m.guardado && !m.leyendo ? `<button class="btn" data-act="ctBorrar" style="margin-right:auto" ${m.busy ? 'disabled' : ''}>Quitar conteo</button>` : ''}<button class="btn" data-act="mCancel" ${m.busy ? 'disabled' : ''}>Cancelar</button>${m.leyendo ? '' : `<button class="btn primary" data-act="ctGuardar" id="listabtn" ${m.items.some(ctVale) && !m.busy ? '' : 'disabled'}>${ctBoton(m)}</button>`}</div></div></div>`;
+}
+async function ctGuardar(quitar) {
+  const m = S.modal; if (m.busy) return;
+  if (!quitar) {
+    const rep = Object.entries(ctRepes(m)).filter(x => x[1] > 1).map(x => S.P[x[0]]?.nombre);
+    if (rep.length) { m.err = 'Repetido: ' + rep.join(', ') + '. Deje una sola fila.'; renderModal(); return; }
+    const sin = m.items.filter(it => it.cant !== '' && !it.pid); if (sin.length) { m.err = `Falta elegir el producto en ${sin.length} ${sin.length === 1 ? 'fila' : 'filas'}, o quítela.`; renderModal(); return; }
+  }
+  m.busy = true; m.err = ''; renderModal();
+  try {
+    await rpc('guardar_conteo_semana', { p_sucursal: m.suc, p_lunes: m.L, p_fecha: quitar ? null : m.fecha, p_items: quitar ? null : m.items.filter(ctVale).map(it => ({ producto_id: +it.pid, cantidad: +it.cant })) });
+    S.modal = null; renderModal(); S.sem.rows = null; render(); toast(quitar ? 'Conteo quitado.' : 'Conteo guardado.'); cargarOficina();
+  } catch (e) { m.busy = false; m.err = errMsg(e); if (S.modal === m) renderModal(); }
 }
 function csAbrir(ver) {
   const f = S.sem.cs?.fila;
@@ -376,12 +435,12 @@ async function csGuardar(quitar) {
   m.busy = true; m.err = ''; renderModal();
   try {
     await rpc('guardar_cinta_semana', { p_sucursal: m.suc, p_lunes: m.L, p_total: quitar ? null : total, p_lectura: quitar ? null : { items: m.items.map(x => ({ ...x, cantidad: +x.cantidad })), fotos: m.rutas, observaciones: m.obs } });
-    S.modal = null; renderModal(); S.sem.rows = null; render(); toast(quitar ? 'Cinta semanal quitada.' : 'Cinta semanal guardada.');
+    S.modal = null; renderModal(); S.sem.rows = null; render(); toast(quitar ? 'Cinta semanal quitada.' : 'Cinta semanal guardada.'); if (S.sem.cie) cargarOficina();
   } catch (e) { m.busy = false; m.err = errMsg(e); if (S.modal === m) renderModal(); }
 }
 function htmlCintaSem(m) {
   const fin = addDays(m.L, 6), rara = m.fecha && (m.fecha < m.L || m.fecha > addDays(m.L, 8));
-  const pie = m.leida ? `${m.guardada ? `<button class="btn" data-act="csQuitar" style="margin-right:auto" ${m.busy ? 'disabled' : ''}>Quitar</button>` : ''}<button class="btn" data-act="mCancel" ${m.busy ? 'disabled' : ''}>Cancelar</button><button class="btn primary" data-act="csGuardar" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : 'Guardar y comparar'}</button>`
+  const pie = m.leida ? `${m.guardada ? `<button class="btn" data-act="csQuitar" style="margin-right:auto" ${m.busy ? 'disabled' : ''}>Quitar</button>` : ''}<button class="btn" data-act="mCancel" ${m.busy ? 'disabled' : ''}>Cancelar</button><button class="btn primary" data-act="csGuardar" ${m.busy ? 'disabled' : ''}>${m.busy ? 'Guardando…' : S.sem.cie ? 'Guardar y descontar' : 'Guardar y comparar'}</button>`
     : `<button class="btn" data-act="mCancel">Cancelar</button><button class="btn primary" data-act="csLeer" ${m.fotos.length && !m.leyendo ? '' : 'disabled'}>${m.leyendo ? 'Leyendo…' : 'Leer cinta'}</button>`;
   return `<div class="overlay" ${m.leyendo || m.fotos.length || m.leida ? '' : 'data-act="mCancelBg"'}><div class="modal wide" role="dialog" aria-modal="true" aria-label="Cinta semanal"><h2>Cinta semanal · ${h(sucNombre(m.suc))}</h2><span class="muted">${fFecha(m.L)} al ${fFecha(fin)}</span>
    ${m.fotos.length ? `<div class="thumbs">${m.fotos.map((f, i) => `<div class="th"><img src="${f.url}" alt="Foto ${i + 1}">${m.leida || m.leyendo ? '' : `<button data-act="csFotoDel" data-v="${i}" aria-label="Quitar foto">×</button>`}</div>`).join('')}</div>` : ''}
@@ -804,7 +863,8 @@ async function cocGuardar() {
 }
 async function leerLista(files, destino = 'ing') {
   files = files.slice(0, 4);
-  const m = S.modal = { tipo: 'lista', destino, suc: S.inv.suc, leyendo: true, err: '', fotos: [], items: [], obs: '' }; renderModal();
+  const sem = destino === 'sem', cuenta = sem || destino === 'inv';   // hoja de conteo: vale el 0
+  const m = sem ? Object.assign(S.modal, { leyendo: true, err: '' }) : S.modal = { tipo: 'lista', destino, suc: S.inv.suc, leyendo: true, err: '', fotos: [], items: [], obs: '' }; renderModal();
   try {
     const rutas = [];
     for (const f of files) {
@@ -813,12 +873,15 @@ async function leerLista(files, destino = 'ing') {
       const { error } = await sb.storage.from('facturas').upload(path, b64aBlob(c.data), { contentType: 'image/jpeg', upsert: false });
       if (error) throw error; rutas.push(path);
     }
-    const { data, error } = await sb.functions.invoke('leer-lista', { body: destino === 'inv' ? { fotos: rutas, modo: 'conteo', columna: S.inv.columna || '', categorias: S.cats.filter(c => c.materia_prima).map(c => c.id) } : { fotos: rutas, proveedor_id: ingProv() || null } });
+    const { data, error } = await sb.functions.invoke('leer-lista', { body: cuenta ? { fotos: rutas, modo: 'conteo', columna: S.inv.columna || '', categorias: S.cats.filter(c => c.materia_prima).map(c => c.id) } : { fotos: rutas, proveedor_id: ingProv() || null } });
     if (error) throw error;
     if (data?.error) m.err = data.error;
     else if (!data?.lectura?.legible) m.err = 'No se pudo leer una lista de productos en la foto. Tómela otra vez, de frente y con buena luz.';
     else {
-      m.items = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0 || (destino === 'inv' && +it.cantidad === 0)).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && it.cantidad != null && (+it.cantidad > 0 || destino === 'inv') })).filter(it => !(destino === 'inv' && S.inv.suc === 'soho' && it.pid !== '' && esMP(S.P[it.pid])));
+      const leidos = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0 || (cuenta && +it.cantidad === 0)).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && it.cantidad != null && (+it.cantidad > 0 || cuenta) })).filter(it => !(cuenta && m.suc === 'soho' && it.pid !== '' && esMP(S.P[it.pid])));
+      // El conteo se guarda en unidades enteras: lo que trae decimales se escribe a mano
+      if (sem) leidos.forEach(it => { if (it.cant !== '' && !/^\d+$/.test(it.cant)) { it.detalle = [it.detalle, 'dice ' + it.cant].filter(Boolean).join(' · '); it.cant = ''; } });
+      m.items = sem ? [...m.items, ...leidos] : leidos;
       m.obs = data.lectura.observaciones || '';
       if (!m.items.length) m.err = 'La lista no tiene productos con cantidad.';
     }
@@ -861,6 +924,7 @@ async function eeGuardar(k) {
   catch (e) { m.busy = ''; m.err = /editar_envio|function|404/i.test(errMsg(e)) ? 'Falta correr el SQL 30 en Supabase.' : errMsg(e); if (S.modal === m) renderModal(); }
 }
 function htmlLista(m) {
+  if (m.destino === 'sem') return htmlConteoSem(m);
   const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la lista"></div>`).join('')}</div>` : '';
   const opts = pid => '<option value="">— No está / elegir —</option>' + activos().slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(p => `<option value="${p.id}"${+pid === p.id ? ' selected' : ''}>${h(p.nombre)}</option>`).join('');
   const vale = it => it.usar && it.pid && it.cant !== '' && (m.destino === 'inv' ? +it.cant >= 0 : +it.cant > 0);
@@ -988,7 +1052,7 @@ function pickEscrito(dst, i, texto) {
   setTimeout(() => pickRef(dst), 250); // si justo tocó un botón de esa fila, que el toque alcance a llegar
 }
 async function pickCrear(dst, i) {
-  const it = pickItem(dst, i); if (!it || it.creando) return; const m = S.modal, inv = dst === 'li' && m.destino === 'inv';
+  const it = pickItem(dst, i); if (!it || it.creando) return; const m = S.modal, inv = dst === 'li' && m.destino !== 'ing';
   it.creando = true; pickRef(dst);
   try { const vec = (dst === 'fac' ? S.ing.fac.lectura.items.map(x => x.producto_id) : m.items.map(x => x.pid)).filter(Boolean).map(Number);
     const pid = await crearLeido(it.nom || it.texto, inv ? null : ingProv(), vec, inv && vec.some(x => esMP(S.P[x]))); pickPoner(dst, it, pid); toast('Producto nuevo en el catálogo: ' + h(S.P[pid].nombre)); }
@@ -2089,14 +2153,15 @@ function vSemana() {
    <div class="kpi ${tot.fv + tot.sv < 0 ? 'bad' : ''}"><span class="muted">Neto</span><b class="num">${moneyS(tot.fv + tot.sv)}</b><span class="muted">faltante menos sobrante</span></div>
   </div>`}
   ${cintaSemHTML()}
+  ${conteoSemHTML()}
   <section class="panel"><div class="panel-h">${isOwner() ? `<div class="seg2" role="group" aria-label="Vista"><button data-act="wmode" data-v="resumen" aria-pressed="${!cuadro}">Vista resumida</button><button data-act="wmode" data-v="cuadro" aria-pressed="${cuadro}">Cuadro completo</button></div>` : '<h2>Productos</h2>'}${DEMO ? '' : `<span class="muted small">${cuadro ? 'Mismo orden de columnas que el cuadro RETAIL' : 'Ventas por día según la cinta'}</span>`}</div>
   ${cuadro ? semCuadro(rows) : semResumida(rows)}</section>`}`;
 }
 function semResumida(rows) {
   const by = Object.fromEntries(rows.map(r => [r.producto_id, r]));
-  return `<div class="tbl-wrap"><table style="font-size:14px"><thead><tr><th>Producto</th><th class="r">Inicial</th><th class="r">Entró</th>${DAYS.map(d => `<th class="r">${d}</th>`).join('')}<th class="r">Vendido</th><th class="r">Merma</th><th class="r">Debía quedar</th><th class="r">Quedó</th><th class="r">Dif.</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
-  ${S.cats.map(c => `<tr class="cat-row"><td colspan="17">${h(c.nombre)}</td></tr>` + S.prods.filter(p => p.categoria_id === c.id && by[p.id]).map(p => { const r = by[p.id]; const cost = S.costos[p.id]; const cls = r.dif < 0 ? 'neg' : r.dif > 0 ? 'pos' : '';
-    return `<tr><td style="white-space:nowrap">${h(p.nombre)}${isOwner() && cost == null ? ' <span class="pill warn">sin costo</span>' : ''}</td><td class="r">${r.ini}</td><td class="r">${r.entTodo || '<span class="muted">0</span>'}</td>${r.ven.map((x, i) => `<td class="r muted">${i < r.n ? x : '·'}</td>`).join('')}<td class="r"><b>${r.venT}</b></td><td class="r">${r.merma || '<span class="muted">0</span>'}</td><td class="r">${r.esperado}</td><td class="r">${r.contado}</td><td class="r ${cls}">${r.dif ? (r.dif > 0 ? '+' : '') + r.dif : '<span class="muted">0</span>'}</td>${isOwner() ? `<td class="r ${cls}">${r.dif ? moneyS(r.dif * (cost || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('')).join('')}
+  return `<div class="tbl-wrap"><table style="font-size:14px"><thead><tr><th>Producto</th><th class="r">Inicial</th><th class="r">Entró</th>${DAYS.map(d => `<th class="r">${d}</th>`).join('')}${rows.some(r => r.extra) ? '<th class="r">Semanal</th>' : ''}<th class="r">Vendido</th><th class="r">Merma</th><th class="r">Debía quedar</th><th class="r">Quedó</th><th class="r">Dif.</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
+  ${S.cats.map(c => `<tr class="cat-row"><td colspan="18">${h(c.nombre)}</td></tr>` + S.prods.filter(p => p.categoria_id === c.id && by[p.id]).map(p => { const r = by[p.id]; const cost = S.costos[p.id]; const cls = r.dif < 0 ? 'neg' : r.dif > 0 ? 'pos' : '';
+    return `<tr><td style="white-space:nowrap">${h(p.nombre)}${isOwner() && cost == null ? ' <span class="pill warn">sin costo</span>' : ''}</td><td class="r">${r.ini}</td><td class="r">${r.entTodo || '<span class="muted">0</span>'}</td>${r.ven.map((x, i) => `<td class="r muted">${i < r.n ? x : '·'}</td>`).join('')}${rows.some(r => r.extra) ? `<td class="r muted">${r.extra || '·'}</td>` : ''}<td class="r"><b>${r.venT}</b></td><td class="r">${r.merma || '<span class="muted">0</span>'}</td><td class="r">${r.esperado}</td><td class="r">${r.contado}</td><td class="r ${cls}">${r.dif ? (r.dif > 0 ? '+' : '') + r.dif : '<span class="muted">0</span>'}</td>${isOwner() ? `<td class="r ${cls}">${r.dif ? moneyS(r.dif * (cost || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('')).join('')}
   </tbody></table></div>`;
 }
 function semCuadro(rows) {
@@ -2178,7 +2243,7 @@ function ppCaja(p) {
 function vProveedores() {
   const lista = S.provs.slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
   const pedidos = id => S.compras.filter(c => c.proveedor_id === id).length;
-  return head('Compras', 'Proveedores', 'Lista de proveedores para los pedidos y los ingresos a bodega. Puede cambiar el nombre tocándolo. "Cocina central" es interna: registra la producción de cocina.') + volverBanner('el proveedor nuevo') + `
+  return head('Compras', 'Proveedores', 'Lista de proveedores para los pedidos y los ingresos a bodega. Puede cambiar el nombre tocándolo. "Cocina central" es interna: registra la producción de cocina.') + volverBanner() + `
   <section class="panel stack"><h2>Agregar proveedor</h2>
    <div class="row" style="align-items:flex-end;gap:12px"><div class="field" style="flex:1;min-width:220px;max-width:420px"><label for="provnom">Nombre</label><input id="provnom" placeholder="Ej. Lactolac" autocomplete="off"></div><button class="btn primary" data-act="provCrear">Agregar</button></div></section>
   <section class="panel"><div class="panel-h"><h2>Proveedores</h2><span class="muted">${lista.length}</span></div><div class="tbl-wrap"><table><thead><tr><th>Nombre</th>${S.ppOk ? '<th>Productos</th>' : ''}<th class="r">Pedidos</th><th></th></tr></thead><tbody>
@@ -2196,12 +2261,8 @@ function vProductos() {
    <td class="r num">${S.stock[p.id]?.sueltas ?? 0}</td>
    <td class="r"><button class="toggle" data-act="plibre" data-v="${p.id}" aria-pressed="${!p.libre}"><i></i>${p.libre ? 'Libre' : 'Sí'}</button></td>
    <td class="r"><button class="toggle" data-act="pact" data-v="${p.id}" aria-pressed="${p.activo}"><i></i>${p.activo ? 'Activo' : 'Inactivo'}</button></td></tr>`; }).join('');
-  return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.') + volverBanner('el producto nuevo abajo, en "Agregar producto"') + `
-  ${sin ? `<div class="banner"><span><b>${sin} productos sin costo.</b> No suman en dinero en el cierre semanal hasta que se les ponga precio.</span><button class="btn" data-act="pf" data-v="sincosto">Ver cuáles</button></div>` : ''}
-  <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}${own ? `<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button>` : ''}</div>
-  <div class="row"><input id="pbuscar" data-buscar="prod" value="${h(S.pbuscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
-  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th><th class="r">Se cuenta</th><th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="${own ? 6 : 5}" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>
-  <section class="panel stack"><h2>Agregar producto</h2>
+  return head('Catálogo', 'Productos', 'Productos, costos y tamaño de paquete. Reemplaza las columnas de producto y costo del Excel; cada cambio de costo queda registrado.', S.npVer ? '' : '<button class="btn primary" data-act="npAbrir">+ Agregar producto</button>') + volverBanner() + `
+  ${S.npVer ? `<section class="panel stack" id="npbox"><h2>Agregar producto</h2>
    <div class="row" style="align-items:flex-end;gap:14px">
     <div class="field" style="flex:2;min-width:200px"><label for="npn">Nombre</label><input id="npn" data-key="np.name" value="${h(S.np.name)}" placeholder="Ej. Jugo de naranja"></div>
     ${S.ppOk ? `<div class="field" style="flex:1;min-width:160px"><label for="npv">Proveedor</label><select id="npv" data-key="np.prov"><option value="">—</option>${S.provs.map(v => `<option value="${v.id}"${+S.np.prov === v.id ? ' selected' : ''}>${h(v.nombre)}</option>`).join('')}</select></div>` : ''}
@@ -2209,8 +2270,12 @@ function vProductos() {
     ${own ? `<div class="field" style="width:120px"><label for="npco">Costo ($)</label><input id="npco" data-key="np.cost" inputmode="decimal" value="${h(S.np.cost)}" placeholder="0.00"></div>` : ''}
     <div class="field" style="width:120px"><label for="npp">Por paquete</label><input id="npp" data-key="np.pack" inputmode="numeric" value="${h(S.np.pack)}" placeholder="${S.cats.find(c => c.id === S.np.cat)?.paquete_default || 10}"></div>
     <div class="field"><label>Se cuenta</label><button class="toggle" data-act="npLibre" aria-pressed="${!S.np.libre}"><i></i>${S.np.libre ? 'Libre' : 'Sí'}</button></div>
-    <button class="btn primary" data-act="padd">Agregar</button>
-   </div></section>`;
+    <div class="row" style="gap:8px"><button class="btn" data-act="npAbrir">Cancelar</button><button class="btn primary" data-act="padd">Agregar</button></div>
+   </div></section>` : ''}
+  ${sin ? `<div class="banner"><span><b>${sin} productos sin costo.</b> No suman en dinero en el cierre semanal hasta que se les ponga precio.</span><button class="btn" data-act="pf" data-v="sincosto">Ver cuáles</button></div>` : ''}
+  <div class="chips"><button class="chip" data-act="pf" data-v="todos" aria-pressed="${f === 'todos'}">Todos · ${S.prods.length}</button>${S.cats.map(c => `<button class="chip" data-act="pf" data-v="${c.id}" aria-pressed="${f === c.id}">${h(c.nombre)}</button>`).join('')}${own ? `<button class="chip" data-act="pf" data-v="sincosto" aria-pressed="${f === 'sincosto'}">Sin costo · ${S.prods.filter(p => S.costos[p.id] == null).length}</button>` : ''}</div>
+  <div class="row"><input id="pbuscar" data-buscar="prod" value="${h(S.pbuscar || '')}" placeholder="Buscar producto…" autocomplete="off" style="flex:1;min-width:180px;max-width:320px"></div>
+  <section class="panel"><div class="tbl-wrap"><table><thead><tr><th>Producto</th>${own ? '<th class="r">Costo</th>' : ''}<th class="r">Por paquete</th><th class="r">En bodega</th><th class="r">Se cuenta</th><th class="r">Estado</th></tr></thead><tbody>${rows || '<tr><td colspan="${own ? 6 : 5}" class="muted">No hay productos en este filtro.</td></tr>'}</tbody></table></div></section>`;
 }
 /* =================== ASISTENCIA =================== */
 /* ---------- Tablet: marcar entrada / salida con código y foto ---------- */
@@ -3221,7 +3286,7 @@ function renderModal() {
   if (m.tipo === 'platos') { el.innerHTML = htmlPlatos(m); return; }
   if (m.tipo === 'factura') { el.innerHTML = htmlFactura(m); return; }
   if (m.tipo === 'gasto') { el.innerHTML = htmlGasto(m); return; }
-  if (m.tipo === 'lista') { el.innerHTML = htmlLista(m); return; }
+  if (m.tipo === 'lista') { const y = el.querySelector('.lista-tbl')?.scrollTop || 0; el.innerHTML = htmlLista(m); const w = el.querySelector('.lista-tbl'); if (w) w.scrollTop = y; return; }
   if (m.tipo === 'cintaSem') { el.innerHTML = htmlCintaSem(m); return; }
   if (m.tipo === 'cocina') { const y = el.querySelector('.lista-tbl')?.scrollTop || 0; el.innerHTML = htmlCocina(m); const w = el.querySelector('.lista-tbl'); if (w) w.scrollTop = y; return; }
   if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
@@ -3306,7 +3371,7 @@ document.addEventListener('click', async ev => {
       case 'logout': await salir(); return;
       case 'logoutTablet': confirmar('Cerrar sesión de la tablet', 'Para volver a entrar necesitará el usuario y la contraseña de la tablet. Los registros pendientes de enviar se conservan.', 'Cerrar sesión', async () => { await salir(); return false; }); return;
       /* oficina: navegación */
-      case 'view': if (v === 'recetas') S.rec = null; S.view = v; S.modal = null; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metas') Object.assign(S.metas, { lunes: null, data: null, err: '', errG: '', vals: {} }); if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
+      case 'view': if (v === 'recetas') S.rec = null; S.view = v; S.modal = null; S.npVer = false; if (v === 'pagos') S.pag.datos = null; S.volver = null; window.scrollTo(0, 0); if (v === 'cierres') S.cd.datos = null; if (v === 'mermas') S.mer.hist = null; if (v === 'semana') { S.sem.rows = null; } if (v === 'metas') Object.assign(S.metas, { lunes: null, data: null, err: '', errG: '', vals: {} }); if (v === 'metricas') { S.met.data = null; S.met.err = ''; } break;
       case 'metaSem': Object.assign(S.metas, { lunes: addDays(S.metas.lunes || lunesDe(hoy()), +v), data: null, err: '', errG: '', vals: {} }); break;
       case 'metaGuardar': await guardarMetas(); return;
       case 'inc': case 'dec': { const k = b.dataset.key; let x = +(getKey(k) || 0) + (a === 'inc' ? 1 : -1); if (x < 0) x = 0; setKey(k, String(x)); b.parentNode.querySelector('input').value = x; despues(k); if (k.startsWith('oc.qty') && x === 0) render(); return; }
@@ -3360,7 +3425,7 @@ document.addEventListener('click', async ev => {
       case 'ppVer': S.ppVer = S.ppVer === +v ? null : +v; S.ppBuscar = ''; break;
       case 'ppAdd': { const [pv, pid] = v.split('|'); await ligarProd(pv, pid); break; }
       case 'ppQuitar': { const [pv, pid] = v.split('|'); const { error } = await sb.from('proveedor_productos').delete().eq('proveedor_id', +pv).eq('producto_id', +pid); if (error) { toast('No se pudo quitar: ' + h(errMsg(error))); return; } S.pp = S.pp.filter(x => !(x.proveedor_id === +pv && x.producto_id === +pid)); break; }
-      case 'ocNuevo': S.np = { ...S.np, name: S.oc.buscar || '', cat: S.oc.cat, prov: S.oc.sel || S.np.prov }; S.volver = 'compras'; S.view = 'productos'; render(); setTimeout(() => { $('npn')?.scrollIntoView({ block: 'center' }); $('npn')?.focus(); }, 50); return;
+      case 'ocNuevo': S.np = { ...S.np, name: S.oc.buscar || '', cat: S.oc.cat, prov: S.oc.sel || S.np.prov }; S.volver = 'compras'; S.npVer = true; S.view = 'productos'; render(); window.scrollTo(0, 0); setTimeout(() => $('npn')?.focus(), 50); return;
       case 'provIr': S.volver = 'compras'; S.view = 'proveedores'; render(); setTimeout(() => $('provnom')?.focus(), 50); return;
       case 'volver': { const to = S.volver || 'compras'; S.volver = null; S.view = to; window.scrollTo(0, 0); break; }
       case 'provCrear': { const nombre = ($('provnom')?.value || '').trim(); if (!nombre) { toast('Escriba el nombre del proveedor.'); return; }
@@ -3567,6 +3632,9 @@ document.addEventListener('click', async ev => {
       case 'ckDel': await q(sb.from('checklist_items').update({ activo: false }).eq('id', +v)); S.checklist = S.checklist.filter(c => c.id !== +v); break;
       case 'ckAdd': { const t = (S.newItem || '').trim(); if (!t) return; const row = await q(sb.from('checklist_items').insert({ texto: t, orden: S.checklist.length + 1 }).select().single()); S.checklist.push(row); S.newItem = ''; break; }
       case 'pf': S.pf = v; break;
+      case 'npAbrir': { S.npVer = !S.npVer; if (S.npVer) { // toma la categoría del filtro y lo que buscó sin encontrar
+        const b = (S.pbuscar || '').trim(); if (S.cats.some(c => c.id === S.pf)) S.np.cat = S.pf; if (b && !S.prods.some(p => norm(p.nombre).includes(norm(b)))) S.np.name = b.charAt(0).toUpperCase() + b.slice(1); }
+        render(); if (S.npVer) { window.scrollTo(0, 0); $('npn')?.focus(); } return; }
       case 'npLibre': S.np.libre = !S.np.libre; break;
       case 'plibre': { const p = S.P[v]; if (!('libre' in p)) { toast('Falta correr el SQL 37.'); break; } await q(sb.from('productos').update({ libre: !p.libre }).eq('id', p.id)); p.libre = !p.libre; toast(p.libre ? h(p.nombre) + ': libre, ya no se cuenta en sucursales' : h(p.nombre) + ': se cuenta otra vez'); break; }
       case 'pact': { const p = S.P[v]; await q(sb.from('productos').update({ activo: !p.activo }).eq('id', p.id)); p.activo = !p.activo; toast(p.activo ? h(p.nombre) + ' activo de nuevo' : h(p.nombre) + ' desactivado: ya no aparece en tablets ni en ingresos'); break; }
@@ -3575,9 +3643,9 @@ document.addEventListener('click', async ev => {
         const cost = parseFloat(N.cost); const id = await rpc('crear_producto', { p_nombre: name, p_categoria: N.cat, p_por_paquete: parseInt(N.pack) || S.cats.find(c => c.id === N.cat)?.paquete_default || 10, p_costo: isNaN(cost) ? null : cost });
         if (N.libre) { const { error } = await sb.from('productos').update({ libre: true }).eq('id', id); if (error) toast('Se agregó, pero falta correr el SQL 37 para marcarlo libre.'); }
         if (N.prov && S.ppOk) await ligarProd(N.prov, id);
-        S.np = { name: '', cat: N.cat, cost: '', pack: '', prov: N.prov }; S.pf = N.cat; await cargarOficina();
+        S.np = { name: '', cat: N.cat, cost: '', pack: '', prov: N.prov }; S.pf = N.cat; S.pbuscar = ''; S.npVer = false; await cargarOficina();
         if (S.volver === 'compras') { S.volver = null; S.view = 'compras'; S.oc.buscar = name; S.oc.qty[id] = '1'; toast(h(name) + ' agregado al catálogo y al pedido. Ajuste la cantidad.'); render(); window.scrollTo(0, 0); return; }
-        toast(h(name) + ' agregado al catálogo'); return; }
+        toast(h(name) + ' agregado en ' + h(S.cats.find(c => c.id === N.cat)?.nombre || 'el catálogo')); return; }
       case 'resetDemo': confirmar('Reiniciar la demo', 'Se borra toda la operación (envíos, cierres, visitas, ingresos) y se vuelve a simular 4 semanas. Los productos, costos y usuarios se conservan.', 'Reiniciar', async () => {
         const r = await rpc('reiniciar_demo', {}); toast(h(r)); await cargarOficina(); }, true); return;
       /* modales */
@@ -3700,6 +3768,14 @@ document.addEventListener('click', async ev => {
       case 'csGuardar': await csGuardar(false); return;
       case 'csQuitar': await csGuardar(true); return;
       case 'csTodo': S.sem.csTodo = v === '1'; break;
+      case 'csRecalc': { const n = await rpc('recalcular_semana', { p_sucursal: S.sem.suc, p_lunes: S.sem.lunes }); toast(n ? `Listo. Quedan ${n} sin receta.` : 'Listo, todo descuenta.'); S.sem.rows = null; cargarOficina(); break; }
+      case 'csReceta': { const p = S.sem.cie.pendientes[+v]; S.view = 'recetas'; S.modal = null; window.scrollTo(0, 0); await cargarRecetas(); const clave = clavePlato(p.nombre); let j = S.rec.pl.findIndex(x => x.clave === clave);
+        if (j < 0) { S.rec.pl.push({ clave, nombre: p.nombre, n: 0, manual: true, ...deReceta(null) }); j = S.rec.pl.length - 1; } plRender(`[data-pl="add|${j}"]`); return; }
+      case 'ctAbrir': ctAbrir(); return;
+      case 'ctTodo': S.sem.ctTodo = v === '1'; break;
+      case 'ctQuitarFila': S.modal.items.splice(+v, 1); renderModal(); return;
+      case 'ctGuardar': await ctGuardar(false); return;
+      case 'ctBorrar': await ctGuardar(true); return;
       case 'invTodos': S.inv.todos = v === '1'; break;
       case 'invGuardar': { const I = S.inv; const conteos = Object.entries(I.vals).filter(([, x]) => x !== '').map(([pid, x]) => ({ producto_id: +pid, cantidad: +x }));
         if (!conteos.length) return; if (!I.motivo.trim()) { toast('Escriba el motivo del ajuste.'); $('invmotivo')?.focus(); return; }
@@ -3817,6 +3893,13 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.ei && S.modal?.tipo === 'edIng') { S.modal.q[ev.target.dataset.ei] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
+  if (ev.target.id === 'ctfoto' || ev.target.id === 'ctcam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'sem'); return; }
+  if (ev.target.dataset?.ct && S.modal?.destino === 'sem') { const m = S.modal, x = ev.target.value.trim();
+    if (ev.target.dataset.ct === 'fecha') { m.fecha = x; return; }
+    if (!x) return; const p = activos().find(p => norm(p.nombre) === norm(x)) || (l => l.length === 1 ? l[0] : null)(activos().filter(p => norm(p.nombre).includes(norm(x))));
+    if (!p) { toast('Elija un producto de la lista.'); return; } if (m.suc === 'soho' && esMP(p)) { toast('La materia prima de Soho se cuenta en Cascadas.'); ev.target.value = ''; return; }
+    let i = m.items.findIndex(it => +it.pid === p.id); if (i < 0) { m.items.unshift({ texto: '', detalle: '', pid: p.id, cant: '', usar: true }); i = 0; }
+    renderModal(); document.querySelector(`[data-li="cant|${i}"]`)?.focus(); return; }
   if (ev.target.id === 'csfoto' || ev.target.id === 'csfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await csFotos(files); return; }
   if (ev.target.id === 'cocfoto' || ev.target.id === 'cocfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerCocina(files); return; }
   if (ev.target.dataset?.coc && S.modal?.tipo === 'cocina') { await cocCambio(ev.target.dataset.coc, ev.target); return; }
@@ -3824,6 +3907,8 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.li && S.modal?.tipo === 'lista') { const [c, i] = ev.target.dataset.li.split('|'); const it = S.modal.items[+i]; if (!it) return;
     if (c === 'usar' && ev.target.checked && !it.pid) { ev.target.checked = false; toast('Primero elija el producto o toque Crear.'); ev.target.closest('tr')?.querySelector('.li-prod')?.focus(); return; }
     if (c === 'pid') { pickEscrito('li', i, ev.target.value); return; }
+    if (c === 'cant' && S.modal.destino === 'sem') { const x = ev.target.value.trim(); if (x && !/^\d{1,6}$/.test(x)) toast('Escriba un número entero.'); it.cant = /^\d{1,6}$/.test(x) ? String(+x) : ''; ev.target.value = it.cant; // sin redibujar, para seguir con la siguiente
+      const b = $('listabtn'); if (b) { b.textContent = ctBoton(S.modal); b.disabled = !S.modal.items.some(ctVale); } return; }
     if (c === 'usar') it.usar = ev.target.checked; else it.cant = ev.target.value.replace(/[^\d.]/g, '');
     renderModal(); return; }
   if (ev.target.dataset?.facit != null && S.ing.fac?.lectura) { pickEscrito('fac', ev.target.dataset.facit, ev.target.value); return; }
