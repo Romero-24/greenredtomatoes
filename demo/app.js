@@ -383,9 +383,9 @@ function htmlConteoSem(m) {
   const rep = ctRepes(m), dias = DAYS.map((_, i) => addDays(m.L, i)).filter(f => f <= hoy());
   return `<div class="overlay"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Conteo de la sucursal"><h2>Conteo · ${h(sucNombre(m.suc))}</h2>
    <div class="row" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div class="field"><label for="ctfecha">Contado el</label><select id="ctfecha" data-ct="fecha">${dias.map(f => `<option value="${f}"${f === m.fecha ? ' selected' : ''}>${fFecha(f)}</option>`).join('')}</select></div>
-    ${m.leyendo ? '' : `<div class="field"><label for="ctcol">Columna de la hoja</label><input id="ctcol" data-key="inv.columna" value="${h(S.inv.columna || '')}" placeholder="Opcional" autocomplete="off"></div><label class="btn ing-lista-btn" for="ctcam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="ctfoto">Subir foto</label><input type="file" id="ctcam" accept="image/*" capture="environment" hidden><input type="file" id="ctfoto" accept="image/*" multiple hidden>`}</div>
+    ${m.leyendo ? '' : `<label class="btn ing-lista-btn" for="ctcam">${CARRO_FOTO} Tomar foto</label><label class="btn ing-lista-btn" for="ctfoto">Subir fotos</label><input type="file" id="ctcam" accept="image/*" capture="environment" hidden><input type="file" id="ctfoto" accept="image/*" multiple hidden>`}</div>
    ${m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<div class="th"><img src="${u}" alt="Foto ${i + 1} de la hoja"></div>`).join('')}</div>` : ''}
-   ${m.leyendo ? '<div class="flash warn">Leyendo la hoja… tarda unos segundos.</div>' : `<input data-ct="add" list="li-prods" placeholder="+ Agregar producto…" autocomplete="off" aria-label="Agregar producto al conteo">
+   ${m.leyendo ? '<div class="flash warn">Leyendo la hoja… ' + (m.van || '') + 'Tarda unos segundos.</div>' : `<input data-ct="add" list="li-prods" placeholder="+ Agregar producto…" autocomplete="off" aria-label="Agregar producto al conteo">
    ${m.items.length ? `<div class="tbl-wrap lista-tbl ct-tbl"><table><thead><tr><th>Producto</th><th class="r">Contado</th><th></th></tr></thead><tbody>${m.items.map((it, i) => `<tr class="${it.pid ? '' : 'lista-sin'}"><td>${it.texto ? `<span class="muted small">${h(it.texto)}${it.detalle ? ' · ' + h(it.detalle) : ''}</span><br>` : ''}${pickHTML('li', i, it, it.pid, null)}${rep[it.pid] > 1 ? ' <span class="pill warn">Repetido</span>' : ''}</td><td class="r"><input class="pack-in" data-li="cant|${i}" inputmode="numeric" value="${h(it.cant)}" placeholder="?" aria-label="Contado de ${h(S.P[it.pid]?.nombre || it.texto)}"></td><td><button class="carro-x" data-act="ctQuitarFila" data-v="${i}" aria-label="Quitar ${h(S.P[it.pid]?.nombre || it.texto)}">×</button></td></tr>`).join('')}</tbody></table></div>` : ''}${datalistProds('li-prods')}${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`}
    ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
    <div class="row" style="justify-content:flex-end">${m.guardado && !m.leyendo ? `<button class="btn" data-act="ctBorrar" style="margin-right:auto" ${m.busy ? 'disabled' : ''}>Quitar conteo</button>` : ''}<button class="btn" data-act="mCancel" ${m.busy ? 'disabled' : ''}>Cancelar</button>${m.leyendo ? '' : `<button class="btn primary" data-act="ctGuardar" id="listabtn" ${m.items.some(ctVale) && !m.busy ? '' : 'disabled'}>${ctBoton(m)}</button>`}</div></div></div>`;
@@ -873,7 +873,7 @@ async function leerLista(files, destino = 'ing') {
       const { error } = await sb.storage.from('facturas').upload(path, b64aBlob(c.data), { contentType: 'image/jpeg', upsert: false });
       if (error) throw error; rutas.push(path);
     }
-    const { data, error } = await sb.functions.invoke('leer-lista', { body: cuenta ? { fotos: rutas, modo: 'conteo', columna: S.inv.columna || '', categorias: S.cats.filter(c => c.materia_prima).map(c => c.id) } : { fotos: rutas, proveedor_id: ingProv() || null } });
+    const { data, error } = await sb.functions.invoke('leer-lista', { body: cuenta ? { fotos: rutas, modo: 'conteo', columna: sem ? '' : S.inv.columna || '', categorias: S.cats.filter(c => c.materia_prima).map(c => c.id) } : { fotos: rutas, proveedor_id: ingProv() || null } });
     if (error) throw error;
     if (data?.error) m.err = data.error;
     else if (!data?.lectura?.legible) m.err = 'No se pudo leer una lista de productos en la foto. Tómela otra vez, de frente y con buena luz.';
@@ -881,7 +881,8 @@ async function leerLista(files, destino = 'ing') {
       const leidos = (data.lectura.items || []).filter(it => it.cantidad == null || +it.cantidad > 0 || (cuenta && +it.cantidad === 0)).map(it => ({ texto: it.texto, detalle: it.detalle || '', pid: it.producto_id ?? '', cant: it.cantidad == null ? '' : String(it.cantidad), usar: it.producto_id != null && it.cantidad != null && (+it.cantidad > 0 || cuenta) })).filter(it => !(cuenta && m.suc === 'soho' && it.pid !== '' && esMP(S.P[it.pid])));
       // El conteo se guarda en unidades enteras: lo que trae decimales se escribe a mano
       if (sem) leidos.forEach(it => { if (it.cant !== '' && !/^\d+$/.test(it.cant)) { it.detalle = [it.detalle, 'dice ' + it.cant].filter(Boolean).join(' · '); it.cant = ''; } });
-      m.items = sem ? [...m.items, ...leidos] : leidos;
+      // En fotos encimadas sale dos veces la misma fila: si es igual, queda una
+      m.items = sem ? [...m.items, ...leidos].filter((it, i, a) => !it.pid || it.cant === '' || a.findIndex(x => +x.pid === +it.pid && x.cant === it.cant) === i) : leidos;
       m.obs = data.lectura.observaciones || '';
       if (!m.items.length) m.err = 'La lista no tiene productos con cantidad.';
     }
@@ -3893,7 +3894,9 @@ document.addEventListener('change', async ev => {
   if (ev.target.dataset?.ei && S.modal?.tipo === 'edIng') { S.modal.q[ev.target.dataset.ei] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
-  if (ev.target.id === 'ctfoto' || ev.target.id === 'ctcam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'sem'); return; }
+  if (ev.target.id === 'ctfoto' || ev.target.id === 'ctcam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; const m = S.modal; // el lector recibe 4 por vez: se leen todas, por tandas
+    for (let i = 0; i < files.length && S.modal === m && !(i && m.err); i += 4) { m.van = files.length > 4 ? `Fotos ${i + 1} a ${Math.min(i + 4, files.length)} de ${files.length}. ` : ''; await leerLista(files.slice(i, i + 4), 'sem'); }
+    if (m?.err && m.van && S.modal === m) { m.err = m.van + m.err + ' Suba otra vez desde esa foto.'; renderModal(); } return; }
   if (ev.target.dataset?.ct && S.modal?.destino === 'sem') { const m = S.modal, x = ev.target.value.trim();
     if (ev.target.dataset.ct === 'fecha') { m.fecha = x; return; }
     if (!x) return; const p = activos().find(p => norm(p.nombre) === norm(x)) || (l => l.length === 1 ? l[0] : null)(activos().filter(p => norm(p.nombre).includes(norm(x))));
