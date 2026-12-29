@@ -806,8 +806,9 @@ async function leerCocina(files) {
   } catch (e) { m.err = esRed(e) ? 'Sin internet no se puede leer la hoja.' : /not found|404|Failed to send/i.test(errMsg(e)) ? 'La lectura de listas todavía no está instalada en Supabase.' : 'No se pudo leer la hoja: ' + errMsg(e); }
   m.leyendo = false; if (S.modal === m) renderModal();
 }
-// Sucursal que ya se mandó a armar o ya tiene envío ese día: no se toca desde la foto (se duplicaría)
-const cocFija = (F, s) => !!envioDe(s, F) || (S.listaOk && !!listoDe(F, s));
+// Lo que no se toca desde la foto (se duplicaría): la sucursal mandada a armar y, si ya tiene envío ese día, los platos que ya se le enviaron
+const cocYa = (F, s, pid) => S.envios.some(e => e.sucursal_id === s && e.fecha === F && itemsEnvio(e).some(i => i.pid === +pid && i.n > 0));
+const cocFija = (F, s, pid) => envioDe(s, F) ? !DIST_EDITABLE || cocYa(F, s, pid) : S.listaOk && !!listoDe(F, s);
 const cocListas = m => m.filas.filter(x => x.usar && x.pid);
 const cocTot = (m, s) => sum(cocListas(m).map(x => +x.q[s] || 0));
 const cocFila = (m, x) => sum(S.suc.map(s => +x.q[s.id] || 0));
@@ -818,15 +819,15 @@ function cocRefrescar() {
 }
 function htmlCocina(m) {
   const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<a class="th" href="${u}" data-act="cocVer" data-v="${i}"><img src="${u}" alt="Foto ${i + 1} de la hoja"></a>`).join('')}</div>${m.ver != null ? `<img class="coc-foto" src="${m.fotos[m.ver]}" alt="Hoja de cocina">` : ''}` : '';
-  const n = cocListas(m).length; const fijas = S.suc.filter(s => cocFija(m.F, s.id));
+  const n = cocListas(m).length; const fijas = S.suc.filter(s => cocFija(m.F, s.id)), ya = S.suc.some(s => envioDe(s.id, m.F) && m.filas.some(x => x.pid && +x.q[s.id] && cocFija(m.F, s.id, x.pid)));
   const cuerpo = m.leyendo ? '<div class="flash warn">Leyendo la hoja… tarda unos segundos.</div>' : m.err ? `<div class="err">${h(m.err)}</div>` : `
    ${m.fecha && m.fecha !== m.F ? `<div class="flash warn row" style="justify-content:space-between"><span>La hoja dice <b>${fFecha(m.fecha)}</b> y se va a guardar el <b>${fFecha(m.F)}</b>.</span><button class="btn" data-act="cocFecha">Guardar el ${fFecha(m.fecha)}</button></div>` : ''}
-   ${fijas.length ? `<div class="flash warn small">${fijas.map(s => h(s.nombre)).join(', ')}: ya se mandó a armar, no se cambia.</div>` : ''}
+   ${fijas.length ? `<div class="flash warn small">${fijas.map(s => h(s.nombre)).join(', ')}: ya se mandó a armar, no se cambia.</div>` : ya ? '<div class="flash warn small">Lo que ya se envió ese día sale bloqueado.</div>' : ''}
    <div class="tbl-wrap lista-tbl"><table class="coc-tbl"><thead><tr><th></th><th>Producto</th><th>Receta del día</th>${S.suc.map(s => `<th class="r">${h(s.nombre)}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>
    ${m.filas.map((x, i) => `<tr class="${x.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-coc="usar|${i}" ${x.usar ? 'checked' : ''}${x.creando ? ' disabled' : ''} aria-label="Usar ${h(x.nom)}"></td>
      <td><input class="li-prod" list="coc-prods" data-coc="nom|${i}" value="${h(x.nom)}" placeholder="Producto…" autocomplete="off" aria-label="Producto">${x.pid ? '' : '<span class="pill warn">Nuevo: marque para crearlo</span>'}</td>
      <td><input class="coc-rec" data-coc="rec|${i}" value="${h(x.receta)}" autocomplete="off" aria-label="Receta de ${h(x.nom)}"></td>
-     ${S.suc.map(s => `<td class="r"><input class="coc-n${x.dud[s.id] ? ' dud' : ''}" data-coc="q|${i}|${s.id}" inputmode="numeric" value="${h(x.q[s.id] || '')}" ${cocFija(m.F, s.id) ? 'disabled' : ''} aria-label="${h(x.nom)} para ${h(s.nombre)}"></td>`).join('')}<td class="r"><b id="coct-${i}">${cocFila(m, x) || ''}</b></td></tr>`).join('')}
+     ${S.suc.map(s => `<td class="r"><input class="coc-n${x.dud[s.id] ? ' dud' : ''}" data-coc="q|${i}|${s.id}" inputmode="numeric" value="${h(x.q[s.id] || '')}" ${cocFija(m.F, s.id, x.pid) ? 'disabled' : ''} aria-label="${h(x.nom)} para ${h(s.nombre)}"></td>`).join('')}<td class="r"><b id="coct-${i}">${cocFila(m, x) || ''}</b></td></tr>`).join('')}
    </tbody><tfoot><tr><td></td><td colspan="2"><button class="btn" data-act="cocMas">+ Agregar fila</button></td>${S.suc.map(s => `<td class="r"><b id="cocs-${s.id}">${cocTot(m, s.id) || ''}</b></td>`).join('')}<td class="r"><b id="cocg">${sum(S.suc.map(s => cocTot(m, s.id))) || ''}</b></td></tr></tfoot></table></div>
    <datalist id="coc-prods">${activos().filter(p => esCocina(p.id)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide coc-modal" role="dialog" aria-modal="true" aria-label="Hoja de cocina"><h2>Hoja de cocina · ${fFecha(m.F)}</h2>${fotos}${cuerpo}
@@ -851,7 +852,7 @@ async function cocCambio(d, t) {
 }
 async function cocGuardar() {
   const m = S.modal; if (!m || m.busy) return; const F = m.F; const L = cocListas(m); if (!L.length) return;
-  const dud = L.flatMap(x => S.suc.filter(s => x.dud[s.id] && !cocFija(F, s.id)).map(s => x.nom + ' en ' + s.nombre));
+  const dud = L.flatMap(x => S.suc.filter(s => x.dud[s.id] && !cocFija(F, s.id, x.pid)).map(s => x.nom + ' en ' + s.nombre));
   if (dud.length && !m.avisado) { m.avisado = true; toast('Revise lo marcado en amarillo: ' + h(dud.slice(0, 3).join(', ')) + (dud.length > 3 ? '…' : '') + '. Si está bien, toque Guardar otra vez.'); return; }
   m.busy = true; renderModal();
   try {
@@ -859,13 +860,13 @@ async function cocGuardar() {
     const tot = {}, rec = {};
     for (const x of L) { for (const s of S.suc) { const k = s.id + '|' + x.pid; tot[k] = (tot[k] || 0) + (+x.q[s.id] || 0); } const r = x.receta.trim(); if (r) rec[x.pid] = rec[x.pid] ? rec[x.pid] + ' / ' + r : r; }
     const pon = [], quita = [];
-    for (const [k, n] of Object.entries(tot)) { const [s, pid] = k.split('|'); if (cocFija(F, s)) continue; if (n > 0) pon.push({ fecha: F, sucursal_id: s, producto_id: +pid, unidades: n }); else if (S.pedidos[F]?.[s]?.[pid]) quita.push([s, pid]); }
+    for (const [k, n] of Object.entries(tot)) { const [s, pid] = k.split('|'); if (cocFija(F, s, pid)) continue; if (n > 0) pon.push({ fecha: F, sucursal_id: s, producto_id: +pid, unidades: n }); else if (S.pedidos[F]?.[s]?.[pid]) quita.push([s, pid]); }
     if (pon.length) await q(S.borrOk ? sb.from('distribucion_borrador').upsert(pon.map(x => ({ ...x, user_id: S.uid, cambiado_en: new Date().toISOString() }))) : sb.from('pedidos_dia').upsert(pon));
     for (const [s, pid] of quita) await guardarPedido(s, pid, 0, F);
     const recs = Object.entries(rec).map(([pid, receta]) => ({ fecha: F, producto_id: +pid, receta })); if (recs.length) await q(sb.from('recetas_dia').upsert(recs));
     await releerPedidos(F);
     Object.assign(S.dist, { fecha: F, prov: '', cat: 'coc', elegido: true, buscar: '', vista: 'todas' });
-    if (S.modal === m) S.modal = null; render(); toast('Hoja de cocina guardada: ' + sum(pon.map(x => x.unidades)) + ' unidades. Revise y mande a armar.');
+    if (S.modal === m) S.modal = null; render(); toast(pon.length ? 'Hoja de cocina guardada: ' + sum(pon.map(x => x.unidades)) + ' unidades. ' + (S.envOk ? 'Falta revisar y enviar.' : 'Revise y mande a armar.') : 'Todo lo de esa hoja ya estaba enviado.');
   } catch (e) { m.busy = false; toast('No se pudo guardar: ' + h(errMsg(e))); if (S.modal === m) renderModal(); }
 }
 async function leerLista(files, destino = 'ing') {
