@@ -211,7 +211,7 @@ async function cargarOficina() {
     if (!S.dist.fecha) S.dist.fecha = hoy(); if (!S.arm.fecha) S.arm.fecha = 'pend'; if (!S.envF) S.envF = hoy();
     const opc = p => p.then(r => r.error ? null : r.data, () => null);
     const fechas = [...new Set([hoy(), manana(), S.dist.fecha, S.arm.fecha, ...futuras.map(x => x.fecha), ...envios.filter(e => e.fecha >= hoy()).map(e => e.fecha)])].filter(esFecha);
-    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt, negOk, metOk, envOk] = await Promise.all([
+    const [pedsF, exis, compras, merP, facts, provProd, gastos, pagUlt, negOk, metOk, envOk, tras] = await Promise.all([
       Promise.all(fechas.map(f => leerPedidos(f))),
       opc(todasFilas(() => sb.rpc('existencias').neq('cantidad', 0)).then(data => ({ data }), error => ({ error }))),
       opc(sb.from('compras').select('*, proveedores(nombre), compra_items(producto_id,cantidad), ingresos(ingreso_items(producto_id,unidades))').order('id', { ascending: false }).limit(80)),
@@ -223,8 +223,10 @@ async function cargarOficina() {
       opc(sb.rpc('bodega_en_negativo')),
       isOwner() ? opc(sb.from('metas_venta').select('desde').limit(1)) : null,
       opc(sb.rpc('envio_directo')),
+      opc(sb.from('traslados').select('*, traslado_items(producto_id,cantidad)').gte('fecha', addDays(hoy(), -60)).order('fecha', { ascending: false }).order('id', { ascending: false })),
     ]);
     S.metasOk = !!metOk; // SQL 45
+    S.tras = (tras || []).filter(x => !x.anulado_en); S.trasOk = !!tras; // SQL 49: transferencias entre sucursales
     S.envOk = envOk === true; // SQL 48: Distribución envía directo, sin Armar envíos
     S.negOk = negOk === true; // SQL 44: se despacha aunque la bodega quede en negativo
     S.pagUlt = {}; for (const c of pagUlt || []) S.pagUlt[c.sucursal_id] ??= c;
@@ -282,6 +284,7 @@ function suscribir() {
   sb.channel('operacion')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'envios' }, recargar)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'cierres' }, recargar)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'traslados' }, recargar)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'visitas' }, recargar)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'mermas' }, () => { if (S.view === 'mermas' || S.view === 'cierres') { S.mer.hist = null; S.cd.datos = null; } recargar(); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'bitacora' }, recargar)
@@ -2052,6 +2055,61 @@ function envioCard(e) {
   return `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(sucNombre(e.sucursal_id))}</b> <span class="mono muted">${e.codigo}</span>${e.origen === 'extra' ? ' <span class="pill neutral">extra</span>' : ''}<div>${st}</div></div><div class="row">${act}</div></div>
     <div class="desp-items">${chips || `<span class="muted small">${e.paquetes?.length || 0} paquetes del sistema anterior</span>`}</div><span class="muted small">${items.length} productos · ${total} unidades</span></div>`;
 }
+/* ---------- Transferencias: una sucursal le da producto a otra (SQL 49). Central y tablet usan la misma lista ---------- */
+const trM = () => S.mode === 'tablet' ? (S.t.view === 'tras' ? S.t.tr : null) : S.modal?.tipo === 'tras' ? S.modal : null;
+const trPinta = () => S.mode === 'tablet' ? render() : renderModal();
+const trItems = m => m.items.filter(i => +i.cant > 0).map(i => ({ producto_id: i.pid, cantidad: +i.cant }));
+const trVale = m => !!(m.de && m.a && m.de !== m.a && m.items.length && m.items.every(i => +i.cant > 0));
+const trFirma = (de, a, f, its) => [de, a, f, its.map(i => i.producto_id + ':' + i.cantidad).sort().join()].join('|');
+const trIgual = (de, a, f, its, id) => (S.tras || []).find(x => x.id !== id && trFirma(x.de, x.a, x.fecha, x.traslado_items) === trFirma(de, a, f, its));
+function trListaHTML(m) {
+  const prods = S.mode === 'tablet' ? S.t.prods : activos(); const nom = pid => (S.mode === 'tablet' ? tProd(pid) : S.P[pid])?.nombre || 'Producto ' + pid;
+  const b = norm(m.buscar || ''); const res = b ? prods.filter(p => !esLibre(p) && norm(p.nombre).includes(b) && !m.items.some(i => i.pid === p.id)).slice(0, 10) : [];
+  return `<div class="ee-add"><input id="trbus" data-tr="bus" value="${h(m.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Buscar producto">
+    ${b ? `<div class="ee-res">${res.map(p => `<button class="ee-op" data-act="trAdd" data-v="${p.id}">${h(p.nombre)} <span class="muted small">${h(S.cats.find(c => c.id === p.categoria_id)?.nombre || '')}</span></button>`).join('') || '<span class="muted small" style="padding:9px 12px">No hay productos con ese nombre.</span>'}</div>` : ''}</div>
+   ${m.items.length ? `<div class="ee-lista tr-lista">${m.items.map(i => `<div class="ee-fila"><span>${h(nom(i.pid))}</span><div class="row" style="gap:8px;flex-wrap:nowrap"><div class="paso-n con"><button data-act="trMenos" data-v="${i.pid}" aria-label="Uno menos">−</button><input data-tr="q|${i.pid}" inputmode="numeric" value="${h(i.cant)}" aria-label="Cantidad de ${h(nom(i.pid))}"><button data-act="trMas" data-v="${i.pid}" aria-label="Uno más">+</button></div><button class="linkbtn" data-act="trQuitar" data-v="${i.pid}" aria-label="Quitar ${h(nom(i.pid))}">×</button></div></div>`).join('')}</div>` : ''}`;
+}
+function abrirTras(id) {
+  const x = id ? S.tras.find(z => z.id === +id) : null; const F = S.envF && S.envF <= hoy() ? S.envF : hoy();
+  S.modal = { tipo: 'tras', id: x?.id ?? null, codigo: x?.codigo, de: x?.de || '', a: x?.a || '', fecha: x?.fecha || F, items: (x?.traslado_items || []).map(i => ({ pid: i.producto_id, cant: String(i.cantidad) })), buscar: '', busy: false, err: '' }; renderModal();
+}
+function htmlTras(m) {
+  const sel = (k, l, otra) => `<div class="field" style="flex:1;min-width:150px"><label for="tr${k}">${l}</label><select id="tr${k}" data-tr="${k}"><option value="">Elija…</option>${S.suc.filter(s => s.id !== otra).map(s => `<option value="${s.id}"${s.id === m[k] ? ' selected' : ''}>${h(s.nombre)}</option>`).join('')}</select></div>`;
+  const ig = trVale(m) ? trIgual(m.de, m.a, m.fecha, trItems(m), m.id) : null;
+  return `<div class="overlay"><div class="modal wide" role="dialog" aria-modal="true" aria-label="Transferir entre sucursales"><h2>${m.id ? 'Corregir ' + h(m.codigo) : 'Transferir entre sucursales'}</h2>
+   <div class="row" style="gap:12px;align-items:flex-end">${sel('de', 'Da', m.a)}${sel('a', 'Recibe', m.de)}<div class="field"><label for="trfecha">Fecha</label><input type="date" id="trfecha" data-tr="fecha" value="${m.fecha}" max="${hoy()}"></div></div>
+   ${trListaHTML(m)}
+   ${ig ? `<div class="flash warn small">Ya hay una igual ese día: ${h(ig.codigo)}, la registró ${h(ig.por)}.</div>` : ''}${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-act="mCancel">Cancelar</button><button class="btn primary" id="trbtn" data-act="trGuardar" ${trVale(m) && !m.busy ? '' : 'disabled'}>${m.busy ? 'Guardando…' : 'Guardar'}</button></div></div></div>`;
+}
+function panelTras() {
+  if (!S.trasOk) return ''; const puede = puedeDistribuir(); const l = S.tras.filter(x => x.fecha >= addDays(hoy(), -14));
+  return `<section class="panel stack"><div class="row" style="justify-content:space-between;align-items:center;gap:10px"><h2 style="margin:0">Entre sucursales</h2>${puede ? '<button class="btn primary" data-act="trAbrir">+ Transferir</button>' : ''}</div>
+   ${l.map(x => `<div class="desp-card"><div class="desp-head"><div><b class="desp-suc">${h(sucNombre(x.de))} → ${h(sucNombre(x.a))}</b> <span class="mono muted">${h(x.codigo)}</span>${trIgual(x.de, x.a, x.fecha, x.traslado_items, x.id) ? ' <span class="pill warn">Posible repetida</span>' : ''}<div class="muted small">${fFecha(x.fecha)} · ${h(x.por)}${x.desde === 'tablet' ? ' · tablet' : ''}</div></div>${puede ? `<div class="row"><button class="btn danger" data-act="trAnular" data-v="${x.id}">Anular</button><button class="btn" data-act="trEditar" data-v="${x.id}">Editar</button></div>` : ''}</div>
+     <div class="desp-items">${x.traslado_items.map(i => `<span class="chip">${h(S.P[i.producto_id]?.nombre || '?')} <b>×${i.cantidad}</b></span>`).join('')}</div></div>`).join('')}</section>`;
+}
+// Cierre semanal: lo que dio y recibió la sucursal. La materia prima de Soho se lleva en Cascadas
+function trasSemHTML(suc, L) {
+  const inv = (s, pid) => s === 'soho' && esMP(S.P[pid]) && S.suc.some(x => x.id === 'cascadas') ? 'cascadas' : s;
+  const f = (S.tras || []).filter(x => x.fecha >= L && x.fecha <= addDays(L, 6)).flatMap(x => x.traslado_items.map(i => ({ x, i, de: inv(x.de, i.producto_id), a: inv(x.a, i.producto_id) }))).filter(z => z.de === suc || z.a === suc);
+  if (!f.length) return '';
+  const lado = (tit, l, otra) => l.length ? `<div class="tr-lado"><b>${tit}</b>${l.map(z => `<div class="rv-l"><span>${h(S.P[z.i.producto_id]?.nombre || '?')} <span class="muted small">${otra(z)} · ${fFecha(z.x.fecha)}</span></span><b>${z.i.cantidad}</b></div>`).join('')}</div>` : '';
+  return `<section class="panel stack"><h2 style="margin:0">Entre sucursales</h2><div class="tr-sem">${lado('Dio', f.filter(z => z.de === suc), z => 'a ' + h(sucNombre(z.x.a)))}${lado('Recibió', f.filter(z => z.a === suc), z => 'de ' + h(sucNombre(z.x.de)))}</div></section>`;
+}
+/* Tablet: lo que esta sucursal le da a otra */
+const nuevoTr = () => ({ de: S.t.suc, a: '', items: [], buscar: '', client: uuid(), err: '' });
+function tTras() {
+  const m = S.t.tr ||= nuevoTr(); const otras = (S.t.sucs || []).filter(s => s.id !== S.t.suc);
+  const hist = [...S.t.queue.filter(x => x.tipo === 'tr').map(x => x.local), ...(S.t.tras || [])];
+  return `<button class="back" data-act="tview" data-v="home">← Inicio</button><div><h1>Dar a otra sucursal</h1></div>
+   <div class="mer-paso"><span class="mer-num">1</span><b>¿A cuál sucursal?</b></div>
+   <div class="mer-motivos" role="radiogroup" aria-label="Sucursal que recibe">${otras.map(s => `<button role="radio" aria-checked="${m.a === s.id}" class="mer-mot ${m.a === s.id ? 'on' : ''}" data-act="trSuc" data-v="${s.id}">${h(s.nombre)}</button>`).join('')}</div>
+   <div class="mer-paso"><span class="mer-num">2</span><b>¿Qué productos y cuántos?</b></div>
+   ${trListaHTML(m)}
+   ${m.err ? `<div class="err">${h(m.err)}</div>` : ''}
+   <div class="sticky-foot"><button class="tbtn ghost" data-act="tview" data-v="home">Cancelar</button><button class="tbtn primary" id="trbtn" data-act="trEnviar" style="margin-left:auto" ${trVale(m) ? '' : 'disabled'}>Guardar con mi PIN</button></div>
+   ${hist.length ? `<section class="mer-hist"><h3>Lo que dio estos días</h3>${hist.map(x => `<div class="mer-li"><div><b>${x.traslado_items.map(i => i.cantidad + ' × ' + h(tProd(i.producto_id).nombre)).join(', ')}</b><span class="muted small">a ${h((S.t.sucs || []).find(s => s.id === x.a)?.nombre || x.a)} · ${h(x.por)} · ${fCuando(x.en)}</span></div>${x.anulado_en ? '<span class="pill neutral">Anulada</span>' : x.id ? '' : '<span class="pill warn">Sin enviar</span>'}</div>`).join('')}</section>` : ''}`;
+}
 // Envío extra (emergencia): se arma aquí aunque la sucursal ya tenga su envío del día
 const extExceso = () => Object.entries(S.ext.qty).filter(([pid, n]) => +n > 0 && !esCocina(+pid) && +n > (S.stock[pid]?.sueltas ?? 0)).map(([pid]) => +pid);
 function extBoton() { const X = S.ext; const n = Object.values(X.qty).filter(v => +v > 0).length; const ex = S.negOk ? 0 : extExceso().length;
@@ -2085,6 +2143,7 @@ function vEnvios() {
    ${delDia.map(envioCard).join('') || '<div class="note">No hay envíos para este día.</div>'}
    ${sinArmar.length ? `<div class="flash warn small">${S.envOk ? 'Falta enviar' : 'Falta armar'}: ${sinArmar.map(h).join(', ')}. <button class="linkbtn" data-act="${S.envOk ? 'irDist' : 'irArmar'}" data-v="${F}">${S.envOk ? 'Ir a Distribución' : 'Ir a armar'}</button></div>` : ''}</section>
   ${panelExtra(F)}
+  ${panelTras()}
   ${pendientes.length ? `<section class="panel stack"><div class="panel-h" style="margin:0"><h2>Otros días sin recibir</h2></div>
    ${pendientes.map(e => `<div class="row small" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0"><span><b>${fFecha(e.fecha)}</b> · ${h(sucNombre(e.sucursal_id))} <span class="mono muted">${e.codigo}</span></span><span>${ST[e.estado]} <button class="linkbtn" data-act="irEnvios" data-v="${e.fecha}">Ver</button></span></div>`).join('')}</section>` : ''}
   <section class="panel"><div class="panel-h"><h2>Historial · últimas dos semanas</h2></div><div class="tbl-wrap"><table><thead><tr><th>Envío</th><th>Para el</th><th>Sucursal</th><th>Salió</th><th class="r">Productos</th><th>Estado</th><th>Recibió</th></tr></thead><tbody>
@@ -2192,6 +2251,7 @@ function vSemana() {
   </div>`}
   ${cintaSemHTML()}
   ${conteoSemHTML()}
+  ${trasSemHTML(S.sem.suc, L)}
   <section class="panel"><div class="panel-h">${isOwner() ? `<div class="seg2" role="group" aria-label="Vista"><button data-act="wmode" data-v="resumen" aria-pressed="${!cuadro}">Vista resumida</button><button data-act="wmode" data-v="cuadro" aria-pressed="${cuadro}">Cuadro completo</button></div>` : '<h2>Productos</h2>'}${DEMO ? '' : `<span class="muted small">${cuadro ? 'Mismo orden de columnas que el cuadro RETAIL' : 'Ventas por día según la cinta'}</span>`}</div>
   ${cuadro ? semCuadro(rows) : semResumida(rows)}</section>`}`;
 }
@@ -2705,11 +2765,12 @@ function tabletCambio(suc) {
   const cola = [...(S.t.otras || []), ...S.t.queue].map(x => x.suc ? x : { ...x, suc: antes || suc });
   S.t.queue = cola.filter(x => x.suc === suc); S.t.otras = cola.filter(x => x.suc !== suc); S.t.suc = suc; store.set('tabSuc', suc); guardarCola();
   if (!antes || antes === suc) return;
-  for (const k of ['personal', 'envios', 'relevantes', 'mermas', 'gastos', 'envItems']) store.set(k, null);
-  Object.assign(S.t, { view: 'home', cd: null, cerrado: null, ultimo: null, envios: [], personal: [], relevantes: null, mermas: [], gastos: [], scan: null, rc: null, mer: null, gas: null, as: null, msg: '', qrMsg: null });
+  for (const k of ['personal', 'envios', 'relevantes', 'mermas', 'gastos', 'tras', 'envItems']) store.set(k, null);
+  Object.assign(S.t, { view: 'home', cd: null, cerrado: null, ultimo: null, envios: [], personal: [], relevantes: null, mermas: [], gastos: [], tras: [], tr: null, scan: null, rc: null, mer: null, gas: null, as: null, msg: '', qrMsg: null });
 }
 const guardarCola = () => store.set('queue', [...(S.t.otras || []), ...S.t.queue]);
 async function cargarTablet() {
+  S.t.trasOk ??= store.get('trasOk', false); S.t.sucs ||= store.get('sucs', []); S.t.tras = store.get('tras', null) || [];
   S.t.recOk ??= store.get('recOk', false); S.t.recetas ||= store.get('recetasV', {}); S.t.prods = store.get('prods', []); S.t.personal = store.get('personal', null) || []; S.t.envios = store.get('envios', null) || []; S.t.ultimo = store.get('ultimo-' + S.t.suc, null); S.t.relevantes = store.get('relevantes', null); S.t.mermas = store.get('mermas', null) || []; S.t.gastos = store.get('gastos', null) || []; S.t.gastosOk = store.get('gastosOk', false);
   render();
   try {
@@ -2733,6 +2794,9 @@ async function cargarTablet() {
       const r = await sb.rpc('envio_para_recibir', { p_codigo: e.codigo }); if (!r.error) nuevo[e.id] = (r.data || []).map(x => x.producto_id);
     }));
     store.set('envItems', nuevo);
+    const trs = await sb.from('traslados').select('*, traslado_items(producto_id,cantidad)').order('id', { ascending: false }).limit(15); // SQL 49
+    if (!trs.error) { S.t.tras = trs.data || []; const ss = await sb.from('sucursales').select('*').order('orden'); if (!ss.error) { S.t.sucs = ss.data.filter(x => x.activa !== false).map(x => ({ id: x.id, nombre: x.nombre })); store.set('sucs', S.t.sucs); } S.t.trasOk = true; } else if (!esRed(trs.error)) S.t.trasOk = false;
+    store.set('tras', S.t.tras || []); store.set('trasOk', !!S.t.trasOk);
     const rel = await sb.rpc('productos_de_mi_sucursal');
     if (!rel.error) { S.t.relevantes = (rel.data || []).map(r => r.producto_id); store.set('relevantes', S.t.relevantes); }
     const mr = await sb.from('mermas').select('id,producto_id,cantidad,motivo,estado,reportado_por,reportado_en,nota_revision').order('id', { ascending: false }).limit(15);
@@ -2754,8 +2818,9 @@ function tHome() {
   </div>
   ${c ? `<div class="row"><button class="tbtn ghost" data-act="cdOtro">Cierre de otro día</button></div>` : ''}
   <button class="big asis-big mer-big" data-act="merIr"><span class="ico">${ICON.merma}</span><span class="mer-big-tx"><b>Reportar merma</b>${DEMO ? '' : '<span class="muted" style="font-size:16px">Producto vencido, dañado o regalado.</span>'}</span>${(S.t.mermas || []).some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${S.t.mermas.filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>
+  ${S.t.trasOk ? `<button class="big asis-big mer-big" data-act="trIr"><span class="ico">${ICON.envios}</span><span class="mer-big-tx"><b>Dar a otra sucursal</b></span></button>` : ''}
   ${S.t.gastosOk ? `<button class="big asis-big mer-big gas-big" data-act="gasIr"><span class="ico">${ICON.gasto}</span><span class="mer-big-tx"><b>Gasto de emergencia</b></span>${gastosTablet().some(x => x.estado === 'pendiente') ? `<span class="badge" style="background:var(--mustard)">${gastosTablet().filter(x => x.estado === 'pendiente').length} por aprobar</span>` : ''}</button>` : ''}
-  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'ins' ? 'Ingredientes del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'gas' ? 'Gasto de emergencia · ' + money(x.args.p_monto) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)}${x.args.p_en ? ' · ' + fCuando(x.args.p_en) : ''}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
+  ${S.t.queue.length ? `<div class="panel stack"><h3>Pendientes de enviar a oficina (${S.t.queue.length})</h3><div class="queue-list">${S.t.queue.map(x => `<div>${x.tipo === 'rec' || x.tipo === 'rc' ? 'Recepción ' + h(x.codigo) : x.tipo === 'cc' ? 'Corrección del cierre' : x.tipo === 'ins' ? 'Ingredientes del cierre' : x.tipo === 'mer' ? 'Merma · ' + x.local.cantidad + ' × ' + h(tProd(x.local.producto_id).nombre) : x.tipo === 'tr' ? 'Dado a otra sucursal' : x.tipo === 'gas' ? 'Gasto de emergencia · ' + money(x.args.p_monto) : x.tipo === 'as' ? 'Marca de asistencia · ' + h(x.nombre || x.args.p_codigo) : 'Cierre del día'} · ${h(x.args.p_firma)}${x.args.p_en ? ' · ' + fCuando(x.args.p_en) : ''}${x.error ? ` <span class="bad">· ${h(x.error)}</span>` : ''}</div>`).join('')}</div><div><button class="btn" data-act="sync">Reintentar ahora</button></div></div>` : ''}`;
 }
 function tRecibir() {
   const viejo = e => e.paquetes?.length > 0;
@@ -3214,7 +3279,7 @@ async function leerCinta() {
 }
 
 function tablet() {
-  const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis, merma: tMerma, gasto: tGasto };
+  const views = { home: tHome, recibir: tRecibir, scan: tScan, qr: tQr, rc: tRc, cierre: tCierre, hecho: tHecho, asis: tAsis, merma: tMerma, gasto: tGasto, tras: tTras };
   return `<header class="top"><div class="top-in"><span class="brand">${LOGO}<span class="sep"></span><span class="app">Operación</span></span>${DEMO ? '<span class="proto">Demo</span>' : ''}<div class="me"><span><b>${h(S.perfil?.nombre || 'Tablet')}</b><br><span class="muted small">Sucursal</span></span><button class="btn" data-act="logoutTablet">Salir</button></div></div></header>
   <div class="tab-stage"><div class="device"><div class="t-top"><span class="who">${h(sucNombre(S.perfil?.sucursal_id) || S.perfil?.nombre)}</span><span class="sub">Tablet de sucursal</span><span class="net ${S.t.online ? '' : 'off'}" id="net"></span></div>
   <div class="t-body">${views[S.t.view]()}</div></div></div>`;
@@ -3329,6 +3394,7 @@ function renderModal() {
   if (m.tipo === 'cintaSem') { el.innerHTML = htmlCintaSem(m); return; }
   if (m.tipo === 'cocina') { const y = el.querySelector('.lista-tbl')?.scrollTop || 0; el.innerHTML = htmlCocina(m); const w = el.querySelector('.lista-tbl'); if (w) w.scrollTop = y; return; }
   if (m.tipo === 'edEnv') { el.innerHTML = htmlEdEnv(m); return; }
+  if (m.tipo === 'tras') { el.innerHTML = htmlTras(m); return; }
   if (m.tipo === 'edIng') { el.innerHTML = htmlEdIng(m); return; }
   if (m.tipo === 'editar') { el.innerHTML = htmlEditar(m); return; }
   if (m.tipo === 'pagosCorr') { el.innerHTML = htmlPagosCorr(m); return; }
@@ -3771,6 +3837,26 @@ document.addEventListener('click', async ev => {
       case 'gasFotoDel': S.t.gas.monto = $('gasmonto')?.value ?? S.t.gas.monto; S.t.gas.concepto = $('gascon')?.value ?? S.t.gas.concepto; S.t.gas.foto = null; break;
       case 'gasVer': await gasAbrir(v); return;
       case 'gasRev': await gasRevisar(v === '1'); return;
+      case 'trAbrir': abrirTras(); return;
+      case 'trEditar': abrirTras(v); return;
+      case 'trIr': S.t.tr = nuevoTr(); S.t.view = 'tras'; window.scrollTo(0, 0); break;
+      case 'trSuc': S.t.tr.a = v; S.t.tr.err = ''; break;
+      case 'trAdd': { const m = trM(); if (!m) return; m.items.push({ pid: +v, cant: '1' }); m.buscar = ''; trPinta(); const el = document.querySelector(`[data-tr="q|${v}"]`); el?.focus(); el?.select(); return; }
+      case 'trQuitar': { const m = trM(); if (!m) return; m.items = m.items.filter(i => i.pid !== +v); trPinta(); return; }
+      case 'trMas': case 'trMenos': { const i = trM()?.items.find(x => x.pid === +v); if (!i) return; i.cant = String(Math.min(99999, Math.max(1, (+i.cant || 0) + (a === 'trMas' ? 1 : -1)))); trPinta(); return; }
+      case 'trGuardar': { const m = S.modal; if (m?.tipo !== 'tras' || m.busy || !trVale(m)) return; m.busy = true; m.err = ''; renderModal();
+        try { const cod = await rpc('guardar_traslado', { p_id: m.id, p_de: m.de, p_a: m.a, p_fecha: m.fecha, p_items: trItems(m) }); if (S.modal === m) { S.modal = null; renderModal(); } toast(`${h(cod)}: ${h(sucNombre(m.de))} → ${h(sucNombre(m.a))}.`); S.sem.rows = null; await cargarOficina(); }
+        catch (e) { m.busy = false; m.err = errMsg(e); if (S.modal === m) renderModal(); } return; }
+      case 'trAnular': { const x = S.tras.find(z => z.id === +v); if (!x) return;
+        confirmar('Anular ' + x.codigo, `<b>${h(sucNombre(x.de))} → ${h(sucNombre(x.a))}</b>. El producto regresa a ${h(sucNombre(x.de))} en el inventario.`, 'Anular', async () => { await rpc('anular_traslado', { p_id: x.id }); toast(h(x.codigo) + ' anulada.'); S.sem.rows = null; await cargarOficina(); }, true); return; }
+      case 'trEnviar': { const m = S.t.tr; if (!trVale(m)) return; m.err = '';
+        pedirFirma('Dar a ' + (S.t.sucs.find(s => s.id === m.a)?.nombre || 'otra sucursal'), async f => {
+          const en = new Date().toISOString(); const its = trItems(m);
+          const item = { tipo: 'tr', rpc: 'transferir_desde_tablet', args: { p_client: m.client, p_a: m.a, p_items: its, p_firma: f.user, p_pin: f.pin, p_en: en }, local: { a: m.a, por: f.user, en, traslado_items: its } };
+          try { const cod = await ejecutar(item); S.t.tras = [{ ...item.local, id: cod, codigo: cod }, ...(S.t.tras || [])]; store.set('tras', S.t.tras); toast('Guardado.'); }
+          catch (err) { if (!esRed(err)) throw err; encolar(item); S.t.online = false; toast('Sin internet: quedó guardado y se enviará solo.'); }
+          S.t.tr = nuevoTr(); S.t.view = 'tras';
+        }); return; }
       case 'merIr': S.t.mer = nuevaMerma(); S.t.view = 'merma'; window.scrollTo(0, 0); break;
       case 'merProd': S.t.mer.pid = v ? +v : null; S.t.mer.buscar = ''; S.t.mer.err = ''; window.scrollTo(0, 0); break;
       case 'merCant': { const m = S.t.mer; m.nota = $('mernota')?.value ?? m.nota; m.cant = Math.min(999, Math.max(1, (+m.cant || 1) + +v)); break; }
@@ -3893,6 +3979,10 @@ document.addEventListener('input', ev => {
     if (k === 'ing' && S.ing.fac) (S.ing.fac.precios ||= {})[pid] = v; else if (k === 'fac' && S.modal?.tipo === 'factura') (S.modal.precios ||= {})[pid] = v; return; }
   if (ev.target.dataset?.ed != null && S.modal?.tipo === 'editar') { const c = S.modal.campos[+ev.target.dataset.ed]; c.v = ev.target.value; const b = document.querySelector('[data-act=edGuardar]'); if (c.t === 'select' || !b) renderModal(); else { const val = Object.fromEntries(S.modal.campos.map(x => [x.k, x.v])); const n = S.modal.campos.filter(x => (!x.si || x.si(val)) && String(x.v).trim() !== String(x.orig)).length; b.disabled = !n; b.textContent = n ? 'Guardar' : 'Sin cambios'; } return; }
   if (ev.target.dataset?.eibus != null && S.modal?.tipo === 'edIng') { const pos = ev.target.selectionStart; S.modal.buscar = ev.target.value; renderModal(); const el = $('eibus'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
+  if (ev.target.dataset?.tr && trM()) { const m = trM(), k = ev.target.dataset.tr, v = ev.target.value;
+    if (k === 'bus') { const pos = ev.target.selectionStart; m.buscar = v; trPinta(); const el = $('trbus'); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } }
+    else if (k.startsWith('q|')) { const n = v.replace(/\D/g, '').slice(0, 5); if (n !== v) ev.target.value = n; const i = m.items.find(x => x.pid === +k.slice(2)); if (i) i.cant = n; const b = $('trbtn'); if (b) b.disabled = !trVale(m); }
+    return; }
   if (ev.target.dataset?.eebus != null && S.modal?.tipo === 'edEnv') { const k = ev.target.dataset.eebus; const E = S.modal.envs[+k]; if (!E) return; const pos = ev.target.selectionStart;
     E.buscar = ev.target.value; renderModal(); const el = $('eebus-' + k); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return; }
   if (ev.target.dataset.buscar) {
@@ -3924,6 +4014,7 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.ped) { const [su, pid] = ev.target.dataset.ped.split('|'); const v = ev.target.value.replace(/\D/g, ''); ev.target.value = v; const o = pedidoDe(S.dist.fecha, su); if (v === '' || +v === 0) delete o[pid]; else o[pid] = +v; refrescarTotalesPedido(su, pid); return; }
   const k = ev.target.dataset.key; if (!k || k === 'planAdd') return; let v = ev.target.value; if (ev.target.inputMode === 'numeric') { v = v.replace(/\D/g, ''); ev.target.value = v; } setKey(k, v); if (k !== 'pk.n' && !k.startsWith('visit.counts') && !k.startsWith('plan.')) despues(k); });
 document.addEventListener('change', async ev => {
+  if (ev.target.dataset?.tr && S.modal?.tipo === 'tras') { const k = ev.target.dataset.tr, v = ev.target.value; if (k === 'fecha') { if (esFecha(v) && v <= hoy()) S.modal.fecha = v; } else if (k === 'de' || k === 'a') S.modal[k] = v; else return; renderModal(); return; }
   if (ev.target.dataset?.pl) { plElige(ev.target.dataset.pl, ev.target); return; }
   if (ev.target.id === 'cdfecha') { const v = ev.target.value; const mal = !esFecha(v) || v > hoy() || v < addDays(hoy(), -31); if (mal) toast('Escoja una fecha de los últimos 31 días.'); S.t.cd.fecha = mal || v === hoy() ? null : v; render(); return; }
   if (ev.target.dataset?.cl && S.mode === 'tablet') { cintaCambio(ev.target.dataset.cl, ev.target); return; }

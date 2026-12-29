@@ -556,3 +556,9 @@ input.vt-add{width:100%;padding:0 16px}
 .pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px}.pick .chip{padding:4px 12px;font-size:14px}.pick .linkbtn{font-size:14px;text-align:left}.fac-prod td{vertical-align:top;padding:8px}.fac-prod td:first-child{width:38%}
 .cie-det summary{cursor:pointer;padding:6px 0}.cie-pend{display:flex;flex-wrap:wrap;gap:6px 18px}
 .ct-tbl table{width:100%;min-width:0}.ct-tbl td:last-child{width:36px}@media(max-width:600px){.ct-tbl th,.ct-tbl td{padding-left:4px;padding-right:4px}.ct-tbl .li-prod{width:100%;min-width:0}}
+.tr-sem{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.tr-lado{display:flex;flex-direction:column;gap:4px}
+.t-body .tr-lista{max-height:none}
+.t-body .tr-lista .linkbtn,.modal .tr-lista .linkbtn{font-size:22px;padding:4px 10px;text-decoration:none}
+.t-body #trbus{height:54px;font-size:18px}
+.t-body .ee-op{padding:14px;font-size:17px}
