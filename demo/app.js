@@ -779,6 +779,17 @@ function refrescarCarro(pid) {
 // Llenar el ingreso con la foto de una lista en papel: se lee con Claude, se revisa y se pone en el carrito
 const CARRO_FOTO = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:4px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 // Hoja de cocina con foto: lee renglones, receta del día y cantidades por sucursal; se corrige en la ventana y se guarda en la distribución
+// Plato escrito a mano: si es otro plato (no una salsa o preparación del renglón impreso) devuelve su producto, o el nombre para crearlo
+const COC_PLATOS = 'milanesa pavo pierna lasana croqueta relleno albondiga fajita tortita alita costilla chuleta pescado camaron crepa enchilada estofado'.split(' ');
+const cocPalabras = t => (norm(t).match(/[a-z0-9]+/g) || []).filter(w => !['de', 'del', 'la', 'el', 'con', 'al', 'a', 'en', 'y'].includes(w)).map(w => w.length > 4 ? w.replace(/s$/, '') : w);
+function cocPlato(receta, imp) {
+  const cab = String(receta || '').split(/\bs\s*\/|\bc\s*\/|\ben salsa\b/i)[0].trim(); const R = cocPalabras(cab); if (!R.length) return null;
+  const L = activos().filter(p => esCocina(p.id)).map(p => ({ p, w: cocPalabras(p.nombre) })).filter(x => x.w.length && x.w[0] === R[0]);
+  const den = L.filter(x => x.w.every(w => R.includes(w))).sort((a, b) => b.w.length - a.w.length)[0]; if (den) return { pid: den.p.id, nom: den.p.nombre };
+  if (!COC_PLATOS.includes(R[0]) && !(R[0] === 'pollo' && R[1] === 'frito')) return null;
+  const fue = L.filter(x => R.every(w => x.w.includes(w))); if (fue.length === 1) return { pid: fue[0].p.id, nom: fue[0].p.nombre };
+  return imp && cocPalabras(imp)[0] === R[0] && R[0] !== 'pollo' ? null : { pid: '', nom: cab.charAt(0).toUpperCase() + cab.slice(1) };
+}
 async function leerCocina(files) {
   files = files.slice(0, 4);
   const m = S.modal = { tipo: 'cocina', F: S.dist.fecha, leyendo: true, busy: false, err: '', fotos: [], filas: [], obs: '', fecha: null }; renderModal();
@@ -800,7 +811,8 @@ async function leerCocina(files) {
       m.filas = (L.filas || []).filter(x => (x.cantidades || []).some(c => c.cantidad > 0 || c.dudosa)).map(x => {
         const pid = S.P[x.producto_id] && esCocina(x.producto_id) ? x.producto_id : ''; const q = {}, dud = {};
         (x.cantidades || []).forEach(c => { if (c.cantidad > 0) q[c.sucursal_id] = String(Math.round(c.cantidad)); if (c.dudosa) dud[c.sucursal_id] = true; });
-        return { nom: pid ? S.P[pid].nombre : x.texto, pid, receta: x.receta || '', q, dud, usar: !!pid }; });
+        const imp = pid ? S.P[pid].nombre : x.texto, pl = cocPlato(x.receta, imp), otro = pl && pl.pid !== pid;
+        return { nom: otro ? pl.nom : imp, pid: otro ? pl.pid : pid, imp: otro ? pid : '', impNom: otro ? imp : '', receta: x.receta || '', q, dud, usar: !!(otro ? pl.pid : pid) }; });
       if (!m.filas.length) m.err = 'La hoja no tiene cantidades.';
     }
   } catch (e) { m.err = esRed(e) ? 'Sin internet no se puede leer la hoja.' : /not found|404|Failed to send/i.test(errMsg(e)) ? 'La lectura de listas todavía no está instalada en Supabase.' : 'No se pudo leer la hoja: ' + errMsg(e); }
@@ -809,6 +821,8 @@ async function leerCocina(files) {
 // Lo que no se toca desde la foto (se duplicaría): la sucursal mandada a armar y, si ya tiene envío ese día, los platos que ya se le enviaron
 const cocYa = (F, s, pid) => S.envios.some(e => e.sucursal_id === s && e.fecha === F && itemsEnvio(e).some(i => i.pid === +pid && i.n > 0));
 const cocFija = (F, s, pid) => envioDe(s, F) ? !DIST_EDITABLE || cocYa(F, s, pid) : S.listaOk && !!listoDe(F, s);
+// Si ese día ya se envió con el nombre impreso de la hoja, el plato escrito a mano no se vuelve a sumar
+const cocFijaX = (F, s, x) => cocFija(F, s, x.pid) || !!x.imp && cocYa(F, s, x.imp);
 const cocListas = m => m.filas.filter(x => x.usar && x.pid);
 const cocTot = (m, s) => sum(cocListas(m).map(x => +x.q[s] || 0));
 const cocFila = (m, x) => sum(S.suc.map(s => +x.q[s.id] || 0));
@@ -819,15 +833,15 @@ function cocRefrescar() {
 }
 function htmlCocina(m) {
   const fotos = m.fotos.length ? `<div class="thumbs">${m.fotos.map((u, i) => `<a class="th" href="${u}" data-act="cocVer" data-v="${i}"><img src="${u}" alt="Foto ${i + 1} de la hoja"></a>`).join('')}</div>${m.ver != null ? `<img class="coc-foto" src="${m.fotos[m.ver]}" alt="Hoja de cocina">` : ''}` : '';
-  const n = cocListas(m).length; const fijas = S.suc.filter(s => cocFija(m.F, s.id)), ya = S.suc.some(s => envioDe(s.id, m.F) && m.filas.some(x => x.pid && +x.q[s.id] && cocFija(m.F, s.id, x.pid)));
+  const n = cocListas(m).length; const fijas = S.suc.filter(s => cocFija(m.F, s.id)), ya = S.suc.some(s => envioDe(s.id, m.F) && m.filas.some(x => x.pid && +x.q[s.id] && cocFijaX(m.F, s.id, x)));
   const cuerpo = m.leyendo ? '<div class="flash warn">Leyendo la hoja… tarda unos segundos.</div>' : m.err ? `<div class="err">${h(m.err)}</div>` : `
    ${m.fecha && m.fecha !== m.F ? `<div class="flash warn row" style="justify-content:space-between"><span>La hoja dice <b>${fFecha(m.fecha)}</b> y se va a guardar el <b>${fFecha(m.F)}</b>.</span><button class="btn" data-act="cocFecha">Guardar el ${fFecha(m.fecha)}</button></div>` : ''}
    ${fijas.length ? `<div class="flash warn small">${fijas.map(s => h(s.nombre)).join(', ')}: ya se mandó a armar, no se cambia.</div>` : ya ? '<div class="flash warn small">Lo que ya se envió ese día sale bloqueado.</div>' : ''}
    <div class="tbl-wrap lista-tbl"><table class="coc-tbl"><thead><tr><th></th><th>Producto</th><th>Receta del día</th>${S.suc.map(s => `<th class="r">${h(s.nombre)}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>
    ${m.filas.map((x, i) => `<tr class="${x.pid ? '' : 'lista-sin'}"><td><input type="checkbox" data-coc="usar|${i}" ${x.usar ? 'checked' : ''}${x.creando ? ' disabled' : ''} aria-label="Usar ${h(x.nom)}"></td>
-     <td><input class="li-prod" list="coc-prods" data-coc="nom|${i}" value="${h(x.nom)}" placeholder="Producto…" autocomplete="off" aria-label="Producto">${x.pid ? '' : '<span class="pill warn">Nuevo: marque para crearlo</span>'}</td>
+     <td><input class="li-prod" list="coc-prods" data-coc="nom|${i}" value="${h(x.nom)}" placeholder="Producto…" autocomplete="off" aria-label="Producto">${x.pid ? '' : '<span class="pill warn">Nuevo: marque para crearlo</span>'}${x.impNom ? `<span class="muted small" style="display:block">${h(x.impNom)}</span>` : ''}</td>
      <td><input class="coc-rec" data-coc="rec|${i}" value="${h(x.receta)}" autocomplete="off" aria-label="Receta de ${h(x.nom)}"></td>
-     ${S.suc.map(s => `<td class="r"><input class="coc-n${x.dud[s.id] ? ' dud' : ''}" data-coc="q|${i}|${s.id}" inputmode="numeric" value="${h(x.q[s.id] || '')}" ${cocFija(m.F, s.id, x.pid) ? 'disabled' : ''} aria-label="${h(x.nom)} para ${h(s.nombre)}"></td>`).join('')}<td class="r"><b id="coct-${i}">${cocFila(m, x) || ''}</b></td></tr>`).join('')}
+     ${S.suc.map(s => `<td class="r"><input class="coc-n${x.dud[s.id] ? ' dud' : ''}" data-coc="q|${i}|${s.id}" inputmode="numeric" value="${h(x.q[s.id] || '')}" ${cocFijaX(m.F, s.id, x) ? 'disabled' : ''} aria-label="${h(x.nom)} para ${h(s.nombre)}"></td>`).join('')}<td class="r"><b id="coct-${i}">${cocFila(m, x) || ''}</b></td></tr>`).join('')}
    </tbody><tfoot><tr><td></td><td colspan="2"><button class="btn" data-act="cocMas">+ Agregar fila</button></td>${S.suc.map(s => `<td class="r"><b id="cocs-${s.id}">${cocTot(m, s.id) || ''}</b></td>`).join('')}<td class="r"><b id="cocg">${sum(S.suc.map(s => cocTot(m, s.id))) || ''}</b></td></tr></tfoot></table></div>
    <datalist id="coc-prods">${activos().filter(p => esCocina(p.id)).map(p => `<option value="${h(p.nombre)}">`).join('')}</datalist>${m.obs ? `<p class="muted small" style="margin:0">${notaCorta(m.obs)}</p>` : ''}`;
   return `<div class="overlay" data-act="mCancelBg"><div class="modal wide coc-modal" role="dialog" aria-modal="true" aria-label="Hoja de cocina"><h2>Hoja de cocina · ${fFecha(m.F)}</h2>${fotos}${cuerpo}
@@ -852,13 +866,15 @@ async function cocCambio(d, t) {
 }
 async function cocGuardar() {
   const m = S.modal; if (!m || m.busy) return; const F = m.F; const L = cocListas(m); if (!L.length) return;
-  const dud = L.flatMap(x => S.suc.filter(s => x.dud[s.id] && !cocFija(F, s.id, x.pid)).map(s => x.nom + ' en ' + s.nombre));
+  const dud = L.flatMap(x => S.suc.filter(s => x.dud[s.id] && !cocFijaX(F, s.id, x)).map(s => x.nom + ' en ' + s.nombre));
   if (dud.length && !m.avisado) { m.avisado = true; toast('Revise lo marcado en amarillo: ' + h(dud.slice(0, 3).join(', ')) + (dud.length > 3 ? '…' : '') + '. Si está bien, toque Guardar otra vez.'); return; }
+  const sin = m.filas.filter(x => !x.pid && x.impNom && S.suc.some(s => +x.q[s.id] && !cocFijaX(F, s.id, x)));
+  if (sin.length && !m.avisadoSin) { m.avisadoSin = true; toast('Falta marcar: ' + h(sin.map(x => x.nom).join(', ')) + '. Si no va, toque Guardar otra vez.'); return; }
   m.busy = true; renderModal();
   try {
     if (!S.pedCargados[F]) { await releerPedidos(F); if (!S.pedCargados[F]) throw new Error('No se pudo leer la distribución de ese día.'); }
     const tot = {}, rec = {};
-    for (const x of L) { for (const s of S.suc) { const k = s.id + '|' + x.pid; tot[k] = (tot[k] || 0) + (+x.q[s.id] || 0); } const r = x.receta.trim(); if (r) rec[x.pid] = rec[x.pid] ? rec[x.pid] + ' / ' + r : r; }
+    for (const x of L) { for (const s of S.suc) { if (cocFijaX(F, s.id, x)) continue; const k = s.id + '|' + x.pid; tot[k] = (tot[k] || 0) + (+x.q[s.id] || 0); } const r = x.receta.trim(); if (r) rec[x.pid] = rec[x.pid] ? rec[x.pid] + ' / ' + r : r; }
     const pon = [], quita = [];
     for (const [k, n] of Object.entries(tot)) { const [s, pid] = k.split('|'); if (cocFija(F, s, pid)) continue; if (n > 0) pon.push({ fecha: F, sucursal_id: s, producto_id: +pid, unidades: n }); else if (S.pedidos[F]?.[s]?.[pid]) quita.push([s, pid]); }
     if (pon.length) await q(S.borrOk ? sb.from('distribucion_borrador').upsert(pon.map(x => ({ ...x, user_id: S.uid, cambiado_en: new Date().toISOString() }))) : sb.from('pedidos_dia').upsert(pon));
@@ -2516,24 +2532,24 @@ const persona = id => /^u:/.test(id) ? { nombre: S.perfiles.find(p => p.user_id 
 const fmtHoras = x => { const hh = Math.floor(x), mm = Math.round((x - hh) * 60); return `${hh} h ${pad2(mm)} min`; };
 // Dónde marcó; si no es su sucursal, dice de cuál es. Quien firma en varias tiene un registro en cada una.
 const dondeMarco = r => { const p = persona(r.personal_id ?? 'u:' + r.user_id); const suya = !p.sucursal_id || p.sucursal_id === r.sucursal_id || S.personal.some(x => x.activo && x.nombre === p.nombre && x.sucursal_id === r.sucursal_id);
-  return h(sucNombre(r.sucursal_id)) + (suya ? '' : `<br><span class="muted small">Es de ${h(sucNombre(p.sucursal_id))}</span>`); };
+  return h(r.sucursal_id ? sucNombre(r.sucursal_id) : 'Central') + (suya ? '' : `<br><span class="muted small">Es de ${h(sucNombre(p.sucursal_id))}</span>`); };
 function vAsistencia() {
   if (!S.asis.rows && !S.asis.cargando) cargarAsis();
-  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || r.sucursal_id === S.asis.suc || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === S.asis.suc);
+  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || S.asis.suc === 'central' ? S.asis.suc === 'todas' || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === null : r.sucursal_id === S.asis.suc || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === S.asis.suc);
   const js = jornadas(rows); const hoyJ = jornadas((S.asis.rows || [])).filter(j => j.dia === hoy());
   const ahora = hoyJ.filter(j => j.abierta);
   const resumen = {}; js.forEach(j => { const o = resumen[j.personal_id] ||= { dias: new Set(), horas: 0, incompletas: 0 }; o.dias.add(j.dia); o.horas += j.horas; if (j.incompleta) o.incompletas++; });
   const per = { hoy: 'Hoy', semana: 'Esta semana', mes: 'Este mes' };
   return head(fechaLarga(), 'Asistencia', 'Entradas y salidas que el personal marca en la tablet de cada sucursal con su código y una foto.') + `
   <div class="row" style="justify-content:space-between"><div class="seg2">${Object.entries(per).map(([k, l]) => `<button data-act="asPer" data-v="${k}" aria-pressed="${S.asis.periodo === k}">${l}</button>`).join('')}</div>
-   <div class="chips"><button class="chip" data-act="asSuc" data-v="todas" aria-pressed="${S.asis.suc === 'todas'}">Todas</button>${S.suc.map(s => `<button class="chip" data-act="asSuc" data-v="${s.id}" aria-pressed="${S.asis.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div></div>
+   <div class="chips"><button class="chip" data-act="asSuc" data-v="todas" aria-pressed="${S.asis.suc === 'todas'}">Todas</button>${S.suc.map(s => `<button class="chip" data-act="asSuc" data-v="${s.id}" aria-pressed="${S.asis.suc === s.id}">${h(s.nombre)}</button>`).join('')}<button class="chip" data-act="asSuc" data-v="central" aria-pressed="${S.asis.suc === 'central'}">Central</button></div></div>
   ${S.asis.cargando ? CARGA('Cargando…', true) : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : `
   <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
    <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucNombre(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
   ${(() => { const ant = rows.filter(r => r.anticipada); return ant.length ? `<section class="panel"><div class="panel-h"><h2 style="color:var(--terra)">Salidas antes de las 5:00 pm</h2><span class="muted">${ant.length}</span></div>
    <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id ?? 'u:' + r.user_id).nombre)}</b><br><span class="muted small">${h(sucNombre(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
   <section class="panel"><div class="panel-h"><h2>Resumen · ${per[S.asis.periodo].toLowerCase()}</h2></div><div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Sucursal</th><th class="r">Días laborados</th><th class="r">Horas</th><th class="r">Sin salida</th></tr></thead><tbody>
-   ${Object.entries(resumen).map(([pid, o]) => { const p = persona(/^u:/.test(pid) ? pid : +pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(sucNombre(p.sucursal_id))}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
+   ${Object.entries(resumen).map(([pid, o]) => { const p = persona(/^u:/.test(pid) ? pid : +pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(p.sucursal_id ? sucNombre(p.sucursal_id) : 'Central')}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
   </tbody></table></div></section>
   <section class="panel"><div class="panel-h"><h2>Marcas</h2>${DEMO ? '' : '<span class="muted small">Toque una foto para verla grande</span>'}</div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
    ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${dondeMarco(p.e || p.s)}${p.e && p.s && p.e.sucursal_id !== p.s.sucursal_id ? `<br><span class="muted small">Salida en ${h(sucNombre(p.s.sucursal_id))}</span>` : ''}</td>
@@ -2701,13 +2717,13 @@ async function dibujarMetricas() {
 function vEquipo() {
   const perfil = { duena: 'Acceso total', operaciones: 'Operaciones', sucursal: 'Tablet' };
   const ofi = S.perfiles.filter(p => p.rol !== 'sucursal').map(p => `<tr><td><b>${h(p.nombre)}</b></td><td>${perfil[p.rol]}${p.enfoque ? ' · ' + h(p.enfoque) : ''}</td>${DEMO ? '' : `<td class="small">${p.rol === 'duena' ? 'Todo: resumen, costos, cierre semanal, asistencia, productos y equipo.' : 'Ingresos, paquetes, distribución, envíos y supervisión. No ve costos ni dinero.'}</td>`}</tr>`).join('');
-  const emp = S.suc.map(s => { const ps = S.personal.filter(p => p.sucursal_id === s.id); return `<tr class="cat-row"><td colspan="5">${h(s.nombre)}</td></tr>` + (ps.map(p => `<tr class="${p.activo ? '' : 'off'}"><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td class="mono" style="font-size:16px">${p.codigo || '—'}</td><td class="small muted">PIN de firma guardado cifrado</td>
-    <td class="r" style="white-space:nowrap"><button class="btn" data-act="empCodigo" data-v="${p.id}">Nuevo código</button> <button class="btn" data-act="empPin" data-v="${p.id}">Nuevo PIN</button> <button class="btn ${p.activo ? 'danger' : ''}" data-act="empActivo" data-v="${p.id}">${p.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin empleados.</td></tr>'); }).join('');
-  return head('Accesos', 'Equipo', 'Usuarios de oficina y empleados de cada sucursal. Cada empleado tiene un código para marcar asistencia y un PIN para firmar recepciones y cierres.') + `
+  const emp = [{ id: null, nombre: 'Central' }, ...S.suc].map(s => { const ps = S.personal.filter(p => (p.sucursal_id || null) === s.id); return `<tr class="cat-row"><td colspan="5">${h(s.nombre)}</td></tr>` + (ps.map(p => `<tr class="${p.activo ? '' : 'off'}"><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td class="mono" style="font-size:16px">${p.codigo || '—'}</td><td class="small muted">${s.id ? 'PIN de firma guardado cifrado' : '—'}</td>
+    <td class="r" style="white-space:nowrap"><button class="btn" data-act="empCodigo" data-v="${p.id}">Nuevo código</button> ${s.id ? `<button class="btn" data-act="empPin" data-v="${p.id}">Nuevo PIN</button> ` : ''}<button class="btn ${p.activo ? 'danger' : ''}" data-act="empActivo" data-v="${p.id}">${p.activo ? 'Dar de baja' : 'Reactivar'}</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Sin empleados.</td></tr>'); }).join('');
+  return head('Accesos', 'Equipo', 'Usuarios de oficina y empleados de la central y de cada sucursal. Todos tienen un código para marcar asistencia; los de sucursal, además, un PIN para firmar.') + `
   <section class="panel"><div class="panel-h"><h2>Oficina</h2></div><div class="tbl-wrap"><table><thead><tr><th>Persona</th><th>Perfil</th>${DEMO ? '' : '<th>Qué puede hacer</th>'}</tr></thead><tbody>${ofi}</tbody></table></div></section>
-  <section class="panel stack"><div class="panel-h" style="margin:0"><h2>Empleados de sucursal</h2></div>
+  <section class="panel stack"><div class="panel-h" style="margin:0"><h2>Empleados</h2></div>
    <div class="row" style="align-items:flex-end;gap:12px"><div class="field" style="flex:2;min-width:180px"><label for="empnom">Nombre</label><input id="empnom" placeholder="Ej. Ana Pérez"></div>
-    <div class="field" style="flex:1;min-width:140px"><label for="empsuc">Sucursal</label><select id="empsuc">${S.suc.map(s => `<option value="${s.id}">${h(s.nombre)}</option>`).join('')}</select></div>
+    <div class="field" style="flex:1;min-width:140px"><label for="empsuc">Sucursal</label><select id="empsuc"><option value="">Central</option>${S.suc.map(s => `<option value="${s.id}">${h(s.nombre)}</option>`).join('')}</select></div>
     <div class="field" style="flex:1;min-width:140px"><label for="emppue">Puesto (opcional)</label><input id="emppue" placeholder="Ej. Cajera"></div>
     <button class="btn primary" data-act="empNuevo">Agregar empleado</button></div>
    <div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Código asistencia</th><th>PIN</th><th></th></tr></thead><tbody>${emp}</tbody></table></div></section>`;
@@ -3826,7 +3842,8 @@ document.addEventListener('click', async ev => {
       case 'asSuc': S.asis.suc = v; break;
       case 'empNuevo': { const nom = $('empnom')?.value || '', suc = $('empsuc')?.value, pue = $('emppue')?.value || '';
         if (!nom.trim()) { toast('Escriba el nombre del empleado.'); return; }
-        const r = (await q(sb.rpc('crear_empleado', { p_nombre: nom, p_sucursal: suc, p_puesto: pue })))[0]; await cargarOficina(); mostrarCredenciales('Empleado agregado', nom, r.codigo, r.pin); return; }
+        let r; try { r = (await q(sb.rpc('crear_empleado', { p_nombre: nom, p_sucursal: suc || null, p_puesto: pue })))[0]; } catch (e) { if (!suc && /null value|not-null/i.test(errMsg(e) + (e?.message || ''))) { toast('Falta correr el SQL 50 en Supabase.'); return; } throw e; }
+        await cargarOficina(); mostrarCredenciales('Empleado agregado', nom, r.codigo, suc ? r.pin : null); return; }
       case 'empCodigo': { const p = S.personal.find(x => x.id === +v); confirmar('Nuevo código para ' + p.nombre, 'El código anterior deja de funcionar. Úselo si lo olvidó o si otra persona lo conoce.', 'Generar código', async () => {
           const c = await q(sb.rpc('regenerar_codigo', { p_id: +v })); await cargarOficina(); setTimeout(() => mostrarCredenciales('Nuevo código', p.nombre, c, null), 0); }); return; }
       case 'empPin': { const p = S.personal.find(x => x.id === +v); confirmar('Nuevo PIN para ' + p.nombre, 'El PIN anterior deja de funcionar para firmar recepciones y cierres.', 'Generar PIN', async () => {
