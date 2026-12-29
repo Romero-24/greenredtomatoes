@@ -2398,7 +2398,7 @@ function nuevaMarca() { return { paso: 'codigo', codigo: '', nombre: '', siguien
 const MOTIVOS = ['Enfermedad', 'Permiso', 'Cita médica', 'Emergencia', 'Otro'];
 function tAsis() {
   const a = S.t.as ||= nuevaMarca();
-  const volver = `<button class="back" data-act="asSalir">← Inicio</button>`;
+  const volver = a.cod ? (a.paso === 'codigo' ? '' : `<button class="back otro" data-act="asSalir">← Volver</button>`) : `<button class="back" data-act="asSalir">← Inicio</button>`;
   if (a.paso === 'codigo') return volver + `<div class="asis"><h1>Marcar entrada o salida</h1><p class="muted" style="font-size:17px;margin:0">Escriba su código personal de 5 números.</p>
     <div class="asis-cod">${[0, 1, 2, 3, 4].map(i => `<span class="${i < a.codigo.length ? 'on' : ''}">${a.codigo[i] ? '•' : ''}</span>`).join('')}</div>
     ${a.err ? `<div class="err" style="font-size:16px">${h(a.err)}</div>` : ''}${a.busy ? '<div class="muted">Buscando…</div>' : ''}
@@ -2426,7 +2426,7 @@ function tAsis() {
 async function asBuscar() {
   const a = S.t.as; a.busy = true; a.err = ''; render();
   try { const r = await q(sb.rpc('asistencia_quien', { p_codigo: a.codigo })); const x = r[0]; a.nombre = x.nombre; a.siguiente = x.siguiente; a.hora = (x.hora_minima || '5:00 pm').replace(/^0/, ''); a.temprano = !!x.temprano; a.paso = a.temprano ? 'motivo' : 'foto'; }
-  catch (e) { if (esRed(e)) { a.nombre = ''; a.siguiente = ''; a.paso = 'foto'; } else { a.err = errMsg(e); a.codigo = ''; } }
+  catch (e) { if (esRed(e) && !a.cod) { a.nombre = ''; a.siguiente = ''; a.paso = 'foto'; } else { a.err = a.cod && esRed(e) ? 'Sin internet. Intente de nuevo.' : a.cod && /Solo desde la tablet/i.test(errMsg(e)) ? 'Falta correr el SQL 51 en Supabase.' : errMsg(e); a.codigo = ''; } }
   a.busy = false; render();
 }
 let SELFIE = null;
@@ -2472,7 +2472,12 @@ async function asGuardar() {
 
 /* ---------- Oficina: mi asistencia (desde su propia sesión) ---------- */
 const asisFoto = () => S.t.as?.paso === 'foto' && !S.t.as.foto && ((S.mode === 'tablet' && S.t.view === 'asis') || (S.mode === 'office' && S.view === 'miasis'));
+// La dueña y Ángel tienen el mismo teclado de las tablets: marca cualquiera con su código. Los demás, solo su usuario.
 function vMiAsis() {
+  if (S.perfil.rol === 'duena') {
+    if (!S.t.as?.cod) S.t.as = { ...nuevaMarca(), of: true, cod: true };
+    return head(fechaLarga(), 'Entrada / salida', '') + `<div class="miasis">${tAsis()}</div>`;
+  }
   if (!S.t.as?.of) { S.t.as = { ...nuevaMarca(), of: true, paso: 'cargando' }; miAsisBuscar(); }
   const a = S.t.as;
   return head(fechaLarga(), 'Mi asistencia', '') + (a.paso === 'cargando' ? CARGA('Cargando…', true) : a.fatal ? `<div class="err">${h(a.fatal)}</div>` : `<div class="miasis">${tAsis()}</div>`);
@@ -2490,13 +2495,15 @@ async function miAsisGuardar() {
     if (!a.fotoPath) { const path = `oficina/${S.uid}/${hoy()}/${a.cli}.jpg`;
       const up = await sb.storage.from('asistencia').upload(path, b64aBlob(a.foto.data), { contentType: 'image/jpeg', upsert: false });
       if (up.error && !/exist|duplicate/i.test(errMsg(up.error))) throw up.error; a.fotoPath = path; }
-    a.res = (await q(sb.rpc('marcar_mi_asistencia', { p_foto: a.fotoPath, p_client: a.cli, p_motivo: a.motivo || null })))[0];
+    a.res = (await q(a.cod ? sb.rpc('marcar_asistencia', { p_codigo: a.codigo, p_foto: a.fotoPath, p_client: a.cli, p_en: null, p_motivo: a.motivo || null })
+      : sb.rpc('marcar_mi_asistencia', { p_foto: a.fotoPath, p_client: a.cli, p_motivo: a.motivo || null })))[0];
   } catch (e) {
     a.busy = false;
     if (!esRed(e) && /motivo/i.test(errMsg(e))) { a.temprano = true; a.paso = 'motivo'; a.err = errMsg(e); render(); return; }
     a.err = esRed(e) ? 'Sin internet. Intente de nuevo.' : 'No se pudo marcar: ' + errMsg(e); render(); return;
   }
   a.busy = false; a.paso = 'hecho'; render();
+  if (a.cod) setTimeout(() => { if (S.t.as === a) { S.t.as = null; if (S.view === 'miasis') render(); } }, 6000);
 }
 
 /* ---------- Dueña: panel de asistencia ---------- */
@@ -2531,28 +2538,29 @@ const fotoMini = (r) => r?.foto && S.asis.urls?.[r.foto] ? `<a href="${S.asis.ur
 const persona = id => /^u:/.test(id) ? { nombre: S.perfiles.find(p => p.user_id === id.slice(2))?.nombre || 'Oficina', sucursal_id: null, puesto: 'Oficina' } : S.personal.find(p => p.id === id) || { nombre: 'Empleado ' + id };
 const fmtHoras = x => { const hh = Math.floor(x), mm = Math.round((x - hh) * 60); return `${hh} h ${pad2(mm)} min`; };
 // Dónde marcó; si no es su sucursal, dice de cuál es. Quien firma en varias tiene un registro en cada una.
+const sucMarca = id => id ? sucNombre(id) : 'Central';
 const dondeMarco = r => { const p = persona(r.personal_id ?? 'u:' + r.user_id); const suya = !p.sucursal_id || p.sucursal_id === r.sucursal_id || S.personal.some(x => x.activo && x.nombre === p.nombre && x.sucursal_id === r.sucursal_id);
   return h(r.sucursal_id ? sucNombre(r.sucursal_id) : 'Central') + (suya ? '' : `<br><span class="muted small">Es de ${h(sucNombre(p.sucursal_id))}</span>`); };
 function vAsistencia() {
   if (!S.asis.rows && !S.asis.cargando) cargarAsis();
-  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || S.asis.suc === 'central' ? S.asis.suc === 'todas' || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === null : r.sucursal_id === S.asis.suc || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === S.asis.suc);
+  const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || S.asis.suc === 'central' ? S.asis.suc === 'todas' || !r.sucursal_id || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === null : r.sucursal_id === S.asis.suc || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === S.asis.suc);
   const js = jornadas(rows); const hoyJ = jornadas((S.asis.rows || [])).filter(j => j.dia === hoy());
   const ahora = hoyJ.filter(j => j.abierta);
   const resumen = {}; js.forEach(j => { const o = resumen[j.personal_id] ||= { dias: new Set(), horas: 0, incompletas: 0 }; o.dias.add(j.dia); o.horas += j.horas; if (j.incompleta) o.incompletas++; });
   const per = { hoy: 'Hoy', semana: 'Esta semana', mes: 'Este mes' };
-  return head(fechaLarga(), 'Asistencia', 'Entradas y salidas que el personal marca en la tablet de cada sucursal con su código y una foto.') + `
+  return head(fechaLarga(), 'Asistencia', 'Entradas y salidas que el personal marca con su código y una foto.') + `
   <div class="row" style="justify-content:space-between"><div class="seg2">${Object.entries(per).map(([k, l]) => `<button data-act="asPer" data-v="${k}" aria-pressed="${S.asis.periodo === k}">${l}</button>`).join('')}</div>
    <div class="chips"><button class="chip" data-act="asSuc" data-v="todas" aria-pressed="${S.asis.suc === 'todas'}">Todas</button>${S.suc.map(s => `<button class="chip" data-act="asSuc" data-v="${s.id}" aria-pressed="${S.asis.suc === s.id}">${h(s.nombre)}</button>`).join('')}<button class="chip" data-act="asSuc" data-v="central" aria-pressed="${S.asis.suc === 'central'}">Central</button></div></div>
   ${S.asis.cargando ? CARGA('Cargando…', true) : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : `
   <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
-   <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucNombre(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
+   <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucMarca(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
   ${(() => { const ant = rows.filter(r => r.anticipada); return ant.length ? `<section class="panel"><div class="panel-h"><h2 style="color:var(--terra)">Salidas antes de las 5:00 pm</h2><span class="muted">${ant.length}</span></div>
-   <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id ?? 'u:' + r.user_id).nombre)}</b><br><span class="muted small">${h(sucNombre(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
+   <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id ?? 'u:' + r.user_id).nombre)}</b><br><span class="muted small">${h(sucMarca(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
   <section class="panel"><div class="panel-h"><h2>Resumen · ${per[S.asis.periodo].toLowerCase()}</h2></div><div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Sucursal</th><th class="r">Días laborados</th><th class="r">Horas</th><th class="r">Sin salida</th></tr></thead><tbody>
    ${Object.entries(resumen).map(([pid, o]) => { const p = persona(/^u:/.test(pid) ? pid : +pid); return `<tr><td><b>${h(p.nombre)}</b>${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(p.sucursal_id ? sucNombre(p.sucursal_id) : 'Central')}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
   </tbody></table></div></section>
   <section class="panel"><div class="panel-h"><h2>Marcas</h2>${DEMO ? '' : '<span class="muted small">Toque una foto para verla grande</span>'}</div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
-   ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${dondeMarco(p.e || p.s)}${p.e && p.s && p.e.sucursal_id !== p.s.sucursal_id ? `<br><span class="muted small">Salida en ${h(sucNombre(p.s.sucursal_id))}</span>` : ''}</td>
+   ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${dondeMarco(p.e || p.s)}${p.e && p.s && p.e.sucursal_id !== p.s.sucursal_id ? `<br><span class="muted small">Salida en ${h(sucMarca(p.s.sucursal_id))}</span>` : ''}</td>
      <td>${p.e ? `<div class="asis-cel">${fotoMini(p.e)}<span>${fHora(p.e.en)}</span></div>` : '<span class="neg">Sin entrada</span>'}</td>
      <td>${p.s ? `<div class="asis-cel">${fotoMini(p.s)}<span${p.s.anticipada ? ' class="neg"' : ''}>${fHora(p.s.en)}${p.s.anticipada ? `<br><span class="pill bad">Salió antes</span> <span class="small">${h(p.s.motivo || '')}</span>` : ''}</span></div>` : (j.dia === hoy() ? '<span class="pill warn">Trabajando</span>' : '<span class="neg">Sin salida</span>')}</td>
      <td class="r">${p.e && p.s ? fmtHoras((new Date(p.s.en) - new Date(p.e.en)) / 3600000) : '—'}</td></tr>`).join('')).join('') || '<tr><td colspan="6" class="muted">Sin marcas en este período.</td></tr>'}
@@ -2742,7 +2750,7 @@ function office() {
   // Ángel cuadra las sucursales: si su usuario es de operaciones, ve lo mismo que la dueña pero sin costos ni ajustes
   if (S.perfil.rol === 'operaciones' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = [...groups, ['Cuadre', [['invsuc', 'Inventario sucursales'], ['semana', 'Cierre semanal']]]];
   // Ángel tiene permisos de dueña, pero también marca su entrada y salida
-  if (S.perfil.rol === 'duena' && norm(S.perfil.nombre).split(' ')[0] === 'angel') groups = groups.map(([t, l]) => t === 'Personal' ? [t, [...l, ['miasis', 'Mi asistencia']]] : [t, l]); if (!views[S.view]) S.view = groups[0][1][0][0];
+  if (S.perfil.rol === 'duena') groups = groups.map(([t, l]) => t === 'Personal' ? [t, [...l, ['miasis', 'Entrada / salida']]] : [t, l]); if (!views[S.view]) S.view = groups[0][1][0][0];
   if (S.envOk) { groups = groups.map(([t, l]) => [t, l.filter(x => x[0] !== 'armado')]); if (S.view === 'armado') S.view = 'distribucion'; }
   const counts = { distribucion: S.envOk ? fechasArmar().reduce((n, f) => n + S.suc.filter(s => listoDe(f, s.id) && !envioDe(s.id, f)).length, 0) : 0, armado: fechasArmar().reduce((n, f) => n + porArmar(f).length, 0), envios: S.envios.filter(e => e.fecha <= hoy() && (e.estado === 'armado' || e.estado === 'con_diferencia' && e.fecha === hoy())).length,
     ingreso: comprasAbiertas().filter(c => c.fecha_esperada && c.fecha_esperada <= hoy()).length, supervision: S.visitas.some(v => v.fecha === hoy()) ? 0 : 1, mermas: S.merPend || 0, pagos: (S.gastos || []).filter(g => g.estado === 'pendiente').length };
@@ -4105,6 +4113,9 @@ document.addEventListener('change', async ev => {
   if (k.startsWith('visit.counts') || k.startsWith('plan.')) render();
 });
 document.addEventListener('keydown', ev => {
+  if (S.mode === 'office' && S.view === 'miasis' && S.t.as?.cod && S.t.as.paso === 'codigo' && !S.modal && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName)) {
+    const t = /^\d$/.test(ev.key) ? ev.key : ev.key === 'Backspace' ? 'borrar' : ''; if (t) { ev.preventDefault(); document.querySelector(`[data-act="asTecla"][data-v="${t}"]`)?.click(); return; }
+  }
   const cd = S.t.cd;
   if (ev.key !== 'Enter') return; const id = ev.target.id;
   if (id === 'envscan') { ev.preventDefault(); document.querySelector('[data-act="envScan"]')?.click(); }

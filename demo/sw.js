@@ -26,6 +26,12 @@ async function guardar(req, res) {
   await c.put(req, res);
 }
 
+// La página se guarda una sola vez, sin importar el ?v= de la dirección: es la que se abre sin internet
+async function guardarPagina(u, res) {
+  if (!res || !res.ok || !/\/(index\.html)?$/.test(u.pathname)) return;
+  const c = await caches.open(CACHE); await c.put('./index.html', res);
+}
+
 self.addEventListener('fetch', ev => {
   const req = ev.request; if (req.method !== 'GET') return;
   const u = new URL(req.url);
@@ -34,7 +40,8 @@ self.addEventListener('fetch', ev => {
   if (propio && u.searchParams.has('nc')) return;              // revisión de versión nueva: siempre a internet
 
   // Archivos que no cambian para una misma dirección (app.js?v=…, librerías con versión): primero lo guardado
-  if (u.searchParams.has('v') || !propio) {
+  // (la página misma no: tras tocar "Actualizar" su dirección lleva ?v= y se quedaría pegada en esa versión)
+  if ((u.searchParams.has('v') && req.mode !== 'navigate') || !propio) {
     ev.respondWith((async () => {
       const hit = await caches.match(req); if (hit) return hit;
       const res = await fetch(req); ev.waitUntil(guardar(req, res.clone())); return res;
@@ -44,9 +51,9 @@ self.addEventListener('fetch', ev => {
   // Página y config: primero internet (para tener lo último); sin internet, lo guardado
   ev.respondWith((async () => {
     // sin usar la copia vieja del navegador: así al actualizar siempre llega la última versión
-    try { const res = await (req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req, { cache: 'no-cache' })); ev.waitUntil(guardar(req, res.clone())); return res; }
+    try { const res = await (req.mode === 'navigate' ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req, { cache: 'no-cache' })); ev.waitUntil(req.mode === 'navigate' ? guardarPagina(u, res.clone()) : guardar(req, res.clone())); return res; }
     catch {
-      return (await caches.match(req)) || (req.mode === 'navigate' ? (await caches.match('./index.html')) || (await caches.match('./')) : undefined) || Response.error();
+      return (req.mode === 'navigate' ? (await caches.match('./index.html')) || (await caches.match('./')) : await caches.match(req)) || Response.error();
     }
   })());
 });
