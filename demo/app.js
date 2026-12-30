@@ -326,21 +326,23 @@ function resultadoSemHTML(rows) {
     .map(x => ({ ...x, dif: +(x.cont - x.debia).toFixed(4), nombre: S.P[x.pid]?.nombre || 'Producto ' + x.pid, costo: S.costos[x.pid] })).sort((a, b) => Math.abs(b.dif) - Math.abs(a.dif) || a.nombre.localeCompare(b.nombre));
   const T = { f: F.filter(x => x.dif < 0), s: F.filter(x => x.dif > 0), c: F.filter(x => !x.dif) }, hay = !!(K || F.length), val = l => Math.abs(sum(l.map(x => x.dif * (x.costo || 0)))), uni = l => nTx(Math.abs(sum(l.map(x => x.dif)))), np = l => l.length + (l.length === 1 ? ' producto' : ' productos');
   const dias = sum(cs.map(c => c.cinta_total)), pend = f && X?.descuenta ? X.pendientes || [] : [];
+  const V = Object.fromEntries(Object.entries(T).map(([k, l]) => [k, l.filter(x => enGrupo(x.pid))]));
   const tab = S.sem.tab || 'f', kpi = (t, l, cls) => `<div class="kpi ${hay && l.length ? cls : ''}"><span class="muted">${t}</span><b class="num">${!hay ? '—' : O ? (l.length && !val(l) ? 'Sin costo' : m2(val(l))) : uni(l)}</b><span class="muted">${!hay ? 'Falta el conteo' : (O ? '' : 'unidades · ') + np(l)}</span></div>`;
   const fila = x => `<div class="sem-fila"><div><b>${h(x.nombre)}</b><span class="muted">Debía haber ${nTx(x.debia)}, contaron ${nTx(x.cont)}</span></div><div class="r"><b class="${x.dif < 0 ? 'neg' : x.dif ? '' : 'pos'}">${x.dif ? (x.dif < 0 ? (x.dif === -1 ? 'Falta ' : 'Faltan ') : x.dif === 1 ? 'Sobra ' : 'Sobran ') + nTx(Math.abs(x.dif)) : 'Cuadra'}</b>${O && x.dif ? `<span class="muted">${x.costo ? m2(Math.abs(x.dif * x.costo)) : 'Sin costo'}</span>` : ''}</div></div>`;
-  const bt = (k, t) => `<button data-act="semTab" data-v="${k}" aria-pressed="${tab === k}">${t} ${T[k].length}</button>`, falta = [puedeC && !f ? '<button class="btn primary" data-act="csAbrir">Agregar cinta semanal</button>' : '', X?.puede && !K ? '<button class="btn primary" data-act="ctAbrir">Agregar conteo</button>' : ''].join('');
+  const bt = (k, t) => `<button data-act="semTab" data-v="${k}" aria-pressed="${tab === k}">${t} ${V[k].length}</button>`, falta = [puedeC && !f ? '<button class="btn primary" data-act="csAbrir">Agregar cinta semanal</button>' : '', X?.puede && !K ? '<button class="btn primary" data-act="ctAbrir">Agregar conteo</button>' : ''].join('');
   return `${falta ? `<div class="row">${falta}</div>` : ''}
   ${f && X && !X.descuenta ? `<div class="flash warn row" style="justify-content:space-between"><span>Esta cinta todavía no descuenta del inventario.</span>${X.puede ? '<button class="btn primary" data-act="csRecalc">Descontar</button>' : ''}</div>` : ''}
   <div class="kpis sem-kpis"><div class="kpi"><span class="muted">Vendió</span><b class="num">${m2(f?.total ?? dias)}</b>${!f ? '<span class="muted">Suma de los cierres diarios</span>' : puedeC ? '<button class="linkbtn" data-act="csVer">Ver cinta semanal</button>' : '<span class="muted">Cinta semanal</span>'}</div>${kpi('Faltó', T.f, 'bad')}${kpi('Sobró', T.s, '')}</div>
   ${pend.length ? `<div class="stack" style="gap:8px"><button class="sem-aviso" data-act="semPend" aria-expanded="${!!S.sem.pend}">${pend.length === 1 ? 'Falta 1 receta' : `Faltan ${pend.length} recetas`}</button>${S.sem.pend ? `<div class="cie-pend">${pend.map((p, i) => `<span>${h(p.nombre)} <b>${nTx(p.cantidad)}</b>${O && S.recOk ? ` <button class="linkbtn" data-act="csReceta" data-v="${i}">Agregar receta</button>` : ''}</span>`).join('')}${X.puede ? '<button class="btn" data-act="csRecalc">Volver a calcular</button>' : ''}</div>` : ''}</div>` : ''}
   ${(X?.mitad || []).length ? `<div class="flash warn small">Se contaron entre semana, revise su diferencia: <b>${X.mitad.map(nom).join(', ')}</b>.</div>` : ''}
   ${K && !f ? '<div class="flash warn small">Falta la cinta semanal: lo que debía quedar puede salir más alto.</div>' : ''}
-  ${hay ? `<section class="panel stack" id="conteosem"><div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Resultado por producto">${bt('f', 'Faltó')}${bt('s', 'Sobró')}${K ? bt('c', 'Cuadra') : ''}</div>${K ? `<div class="row"><span class="muted small">Contado el ${fFecha(K.fecha)}</span>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>` : ''}</div><div>${(T[tab] || []).map(fila).join('') || '<div class="note">Nada en esta lista.</div>'}</div></section>` : ''}`;
+  ${semGrupoHTML()}
+  ${hay ? `<section class="panel stack" id="conteosem"><div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Resultado por producto">${bt('f', 'Faltó')}${bt('s', 'Sobró')}${K ? bt('c', 'Cuadra') : ''}</div>${K ? `<div class="row"><span class="muted small">Contado el ${fFecha(K.fecha)}</span>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>` : ''}</div><div>${porHoja(V[tab] || [], x => S.P[x.pid] || { nombre: x.nombre }).map(([s, l]) => `<h3 class="sem-sec">${h(s)}</h3>` + l.map(fila).join('')).join('') || '<div class="note">Nada en esta lista.</div>'}</div></section>` : ''}`;
 }
 function ctAbrir() {
   const K = S.sem.cie?.conteo, L = S.sem.lunes, sab = addDays(L, 5);
   S.modal = { tipo: 'lista', destino: 'sem', suc: S.sem.suc, L, fecha: K?.fecha || (sab <= hoy() ? sab : hoy()), guardado: !!K, leyendo: false, busy: false, err: '', fotos: [], obs: '',
-    items: (K?.items || []).map(x => ({ texto: '', detalle: '', pid: x.producto_id, cant: String(x.contado), usar: true })).sort((a, b) => (S.P[a.pid]?.nombre || '').localeCompare(S.P[b.pid]?.nombre || '')) };
+    items: (K?.items || []).map(x => ({ texto: '', detalle: '', pid: x.producto_id, cant: String(x.contado), usar: true })).sort((a, b) => semOrden(S.P[a.pid] || { nombre: '' }, S.P[b.pid] || { nombre: '' })) };
   renderModal();
 }
 const ctVale = it => !!it.pid && /^\d+$/.test(it.cant);
@@ -572,6 +574,22 @@ let HOJA_M; const hojaPos = () => HOJA_M ||= (() => { const m = {}; HOJA.forEach
 // [sección, posición] de un producto: por nombre en la hoja; si no está, al final de la sección de su categoría
 const hojaDe = p => hojaPos()[norm(p.nombre)] || [(i => i < 0 ? HOJA.length : i)(HOJA.findIndex(x => x[1].includes(p.categoria_id))), 999];
 const hojaOrden = (a, b) => { const x = hojaDe(a), y = hojaDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
+// Cierre semanal: la materia prima va en el orden del Excel de la semana. El resto, como en Inventario
+const HOJA_SEM = {
+  mpp: 'Tortilla de harina|English muffin|Pan de caja|Pan panini|Bagels|Croissant|Moyetes (pan chapata)|Pan de hamburguesa|Pan de hot dog|Harina para pancake|Torta yema|Pan francés|Pan con pollo|Pan tortuga|Base de pizza|Pan de agua',
+  mpl: 'Jamón|Embutido|Queso Kraft|Queso mozzarella|Crema / queso porción|Yogurt kilo (parfait)|Quesillo|Huevos|Chicharrón|Frijoles Chula|Tortita de res|Tortita de pollo|Salchicha hot dog|Leche Dos Pinos|Carne molida',
+  mpm: 'Plátanos|Sandía entera|Piña entera|Melón entero|Mango|Fruta de temporada (jícama)|Papaya|Banano / apio / piña para jugo|Aguacates|Vaso chocolate / café|Gelatina / flan|Vaso gelatina / flan|Caja de fruta|Vaso de fruta|Vaso para parfait|Vaso bobba|Vaso para licuado|Vaso buster',
+  mpr: 'Frijoles (porción)|Hashbrown|Tamal de pollo|Tamal de elote|Pasta con pollo|Chili beans|Picado de verduras|Dedos de queso|Chocolate caliente|Café de hervir|Harina de arroz|Harina de maíz|Arroz procesado|Pollo navideño',
+  mps: 'Margarina Dany|Consomé de pollo|Consomé de carne|Sal libra|Sal sobre|Azúcar|Azúcar sobre|Ketchup|Mostaza|Atún con vegetales|Salsa ranchera|Polipel|Miel maple|Salsa picante|Vinagre blanco|Vinagre de manzana|Leche|Leche polvo|Maicena|Esencias|Aceite|Manteca|Mayonesa|Crema 1/4|Coditos|Detergente|Lejía|Lavaplatos|Harina todo uso',
+};
+let SEM_M; const semDe = p => { SEM_M ||= Object.fromEntries(HOJA.flatMap(([, [c]], i) => (HOJA_SEM[c] || '').split('|').filter(Boolean).map((n, j) => [norm(n), [i, j]]))); return (esMP(p) && SEM_M[norm(p.nombre)]) || hojaDe(p); };
+const semOrden = (a, b) => { const x = semDe(a), y = semDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
+// Productos agrupados por sección de la hoja, en su orden: [[sección, productos], …]
+const porHoja = (l, de = x => x) => { const m = new Map(); l.slice().sort((a, b) => semOrden(de(a), de(b))).forEach(x => { const s = semDe(de(x))[0]; if (!m.has(s)) m.set(s, []); m.get(s).push(x); }); return [...m].map(([s, v]) => [HOJA[s]?.[0] || 'Otros', v]); };
+// Cierre semanal: materia prima y retail son dos vistas. Abre en retail si no se contó materia prima (la de Soho se lleva en Cascadas)
+const semGrupo = () => { if (!hayMP()) return ''; if (S.sem.grupo) return S.sem.grupo; const it = S.sem.cie?.conteo?.items; return S.sem.suc === 'soho' || (it && !it.some(x => esMP(S.P[x.producto_id]))) ? 'ret' : 'mp'; };
+const enGrupo = pid => { const g = semGrupo(); return !g || (g === 'mp') === esMP(S.P[pid]); };
+const semGrupoHTML = () => !semGrupo() ? '' : `<div class="seg2 sem-grupo" role="group" aria-label="Tipo de producto">${[['mp', 'Materia prima'], ['ret', 'Retail']].map(([k, t]) => `<button data-act="semGrupo" data-v="${k}" aria-pressed="${semGrupo() === k}">${t}</button>`).join('')}</div>${S.sem.suc === 'soho' && semGrupo() === 'mp' ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b>.</div>' : ''}`;
 // Ventas del último cierre de la sucursal, por forma de pago
 function cobradoKpi(suc) {
   const c = S.pagUlt?.[suc]; if (!c) return '';
@@ -2240,27 +2258,27 @@ function vSemana() {
 function semResumida(rows) {
   const by = Object.fromEntries(rows.map(r => [r.producto_id, r]));
   return `<div class="tbl-wrap"><table style="font-size:14px"><thead><tr><th>Producto</th><th class="r">Inicial</th><th class="r">Entró</th>${DAYS.map(d => `<th class="r">${d}</th>`).join('')}${rows.some(r => r.extra) ? '<th class="r">Semanal</th>' : ''}<th class="r">Vendido</th><th class="r">Merma</th><th class="r">Debía quedar</th><th class="r">Quedó</th><th class="r">Dif.</th>${isOwner() ? '<th class="r">Dif. $</th>' : ''}</tr></thead><tbody>
-  ${S.cats.map(c => `<tr class="cat-row"><td colspan="18">${h(c.nombre)}</td></tr>` + S.prods.filter(p => p.categoria_id === c.id && by[p.id]).map(p => { const r = by[p.id]; const cost = S.costos[p.id]; const cls = r.dif < 0 ? 'neg' : r.dif > 0 ? 'pos' : '';
+  ${porHoja(S.prods.filter(p => by[p.id] && enGrupo(p.id))).map(([sec, l]) => `<tr class="cat-row"><td colspan="18">${h(sec)}</td></tr>` + l.map(p => { const r = by[p.id]; const cost = S.costos[p.id]; const cls = r.dif < 0 ? 'neg' : r.dif > 0 ? 'pos' : '';
     return `<tr><td style="white-space:nowrap">${h(p.nombre)}${isOwner() && cost == null ? ' <span class="pill warn">sin costo</span>' : ''}</td><td class="r">${r.ini}</td><td class="r">${r.entTodo || '<span class="muted">0</span>'}</td>${r.ven.map((x, i) => `<td class="r muted">${i < r.n ? x : '·'}</td>`).join('')}${rows.some(r => r.extra) ? `<td class="r muted">${r.extra || '·'}</td>` : ''}<td class="r"><b>${r.venT}</b></td><td class="r">${r.merma || '<span class="muted">0</span>'}</td><td class="r">${r.esperado}</td><td class="r">${r.contado}</td><td class="r ${cls}">${r.dif ? (r.dif > 0 ? '+' : '') + r.dif : '<span class="muted">0</span>'}</td>${isOwner() ? `<td class="r ${cls}">${r.dif ? moneyS(r.dif * (cost || 0)) : '<span class="muted">—</span>'}</td>` : ''}</tr>`; }).join('')).join('')}
   </tbody></table></div>`;
 }
 function semCuadro(rows) {
   const by = Object.fromEntries(rows.map(r => [r.producto_id, r])); const z = v => v ? v : '<span class="muted">0</span>'; const mz = v => v ? money(v) : '<span class="muted">—</span>';
   const G = { ent: 0, vcalc: 0, cinta: 0, dif: 0, cEnv: 0, cIni: 0 };
-  const body = S.cats.map(c => {
+  const body = porHoja(S.prods.filter(p => by[p.id] && enGrupo(p.id))).map(([sec, l]) => {
     const T = { ent: 0, vcalc: 0, cinta: 0, dif: 0, cEnv: 0, cIni: 0 };
-    const trs = S.prods.filter(p => p.categoria_id === c.id && by[p.id]).map(p => {
+    const trs = l.map(p => {
       const r = by[p.id]; const cost = S.costos[p.id] || 0; const vcalc = r.ini + r.entT - r.contado - r.merma; const cinta = r.venT; const dif = cinta - vcalc;
       const x = { ent: r.entTodo, vcalc, cinta, dif, cEnv: r.entTodo * cost, cIni: r.ini * cost }; for (const k in T) { T[k] += x[k]; G[k] += x[k]; }
       let prev = r.ini; const days = r.ent.map((e, d) => { const ini = prev, ve = r.ven[d], rest = ini + e - ve; prev = rest; return d < r.n ? `<td class="d0">${ini}</td><td>${z(e)}</td><td>${z(ve)}</td><td class="muted">${rest}</td>` : `<td class="d0 muted">·</td><td>${e ? e : '<span class="muted">·</span>'}</td><td class="muted">·</td><td class="muted">·</td>`; }).join('');
       const cls = dif < 0 ? 'neg' : dif > 0 ? 'pos' : '';
       return `<tr><td class="stick">${h(p.nombre)}</td><td class="d0">${r.ini}</td><td><span class="muted">0</span></td>${days}<td class="d0"><b>${r.contado}</b></td><td>${x.ent}</td><td>${vcalc}</td><td>${cinta}</td><td class="${cls}">${dif ? (dif > 0 ? '+' : '') + dif : '<span class="muted">0</span>'}</td><td class="d0">${S.costos[p.id] == null ? '<span class="pill warn">sin costo</span>' : money(S.costos[p.id])}</td><td>${mz(x.cEnv)}</td><td>${mz(x.cIni)}</td><td><b>${mz(x.cEnv + x.cIni)}</b></td></tr>`;
     }).join('');
-    return `<tr class="cat-row"><td class="stick">${h(c.nombre)}</td><td colspan="39"></td></tr>${trs}<tr class="sub"><td class="stick">Total ${h(c.nombre.toLowerCase())}</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${T.ent}</td><td>${T.vcalc}</td><td>${T.cinta}</td><td class="${T.dif < 0 ? 'neg' : ''}">${T.dif}</td><td class="d0"></td><td>${money(T.cEnv)}</td><td>${money(T.cIni)}</td><td>${money(T.cEnv + T.cIni)}</td></tr>`;
+    return `<tr class="cat-row"><td class="stick">${h(sec)}</td><td colspan="39"></td></tr>${trs}<tr class="sub"><td class="stick">Total ${h(sec.toLowerCase())}</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${T.ent}</td><td>${T.vcalc}</td><td>${T.cinta}</td><td class="${T.dif < 0 ? 'neg' : ''}">${T.dif}</td><td class="d0"></td><td>${money(T.cEnv)}</td><td>${money(T.cIni)}</td><td>${money(T.cEnv + T.cIni)}</td></tr>`;
   }).join('');
   return `<div class="tbl-wrap xl"><table><thead><tr><th rowspan="2" class="stick">Producto</th><th rowspan="2" class="d0">Inv. inicial</th><th rowspan="2">Faltante</th>${DAYN.map(d => `<th colspan="4" class="dayh d0">${d}</th>`).join('')}<th rowspan="2" class="d0">Inventario final</th><th rowspan="2">Entrada total</th><th rowspan="2">Venta total</th><th rowspan="2">Venta cinta</th><th rowspan="2">Diferencia</th><th rowspan="2" class="d0">Precio de costo</th><th rowspan="2">Total costo enviado</th><th rowspan="2">Total costo inv. inicial</th><th rowspan="2">Total costo semanal</th></tr>
   <tr>${DAYN.map(() => `<th class="d0">Inicia</th><th>Entra</th><th>Venta</th><th>Restante</th>`).join('')}</tr></thead>
-  <tbody>${body}<tr class="sub grand"><td class="stick">Total semana</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${G.ent}</td><td>${G.vcalc}</td><td>${G.cinta}</td><td class="${G.dif < 0 ? 'neg' : ''}">${G.dif}</td><td class="d0"></td><td>${money(G.cEnv)}</td><td>${money(G.cIni)}</td><td>${money(G.cEnv + G.cIni)}</td></tr></tbody></table></div>`;
+  <tbody>${body}<tr class="sub grand"><td class="stick">Total ${{ mp: 'materia prima', ret: 'retail' }[semGrupo()] || 'semana'}</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${G.ent}</td><td>${G.vcalc}</td><td>${G.cinta}</td><td class="${G.dif < 0 ? 'neg' : ''}">${G.dif}</td><td class="d0"></td><td>${money(G.cEnv)}</td><td>${money(G.cIni)}</td><td>${money(G.cEnv + G.cIni)}</td></tr></tbody></table></div>`;
 }
 
 const volverBanner = () => S.volver === 'compras' ? `<div><button class="btn" data-act="volver">← Volver al pedido</button></div>` : '';
@@ -3911,6 +3929,7 @@ document.addEventListener('click', async ev => {
         if (j < 0) { S.rec.pl.push({ clave, nombre: p.nombre, n: 0, manual: true, ...deReceta(null) }); j = S.rec.pl.length - 1; } plRender(`[data-pl="add|${j}"]`); return; }
       case 'ctAbrir': ctAbrir(); return;
       case 'semTab': S.sem.tab = v; break;
+      case 'semGrupo': S.sem.grupo = v; break;
       case 'semPend': S.sem.pend = !S.sem.pend; break;
       case 'semDet': S.sem.det = { ...S.sem.det, [v]: !S.sem.det?.[v] }; break;
       case 'ctQuitarFila': S.modal.items.splice(+v, 1); renderModal(); return;
