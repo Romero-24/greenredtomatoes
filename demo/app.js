@@ -886,18 +886,22 @@ function notaCorta(t) { t = String(t || '').trim(); if (t.length <= 180) return 
 // Ventana "Editar lo enviado": cada envío del día de una sucursal, con sus cantidades
 function abrirEdEnv(s, F = S.dist.fecha) {
   const envs = S.envios.filter(e => e.sucursal_id === s && e.fecha === F);
-  S.modal = { tipo: 'edEnv', s, F, busy: '', err: '', envs: envs.map(e => ({ id: e.id, codigo: e.codigo, estado: e.estado, orig: Object.fromEntries(itemsEnvio(e).map(i => [i.pid, i.n])), q: Object.fromEntries(itemsEnvio(e).map(i => [i.pid, i.n])) })) };
+  S.modal = { tipo: 'edEnv', s, F, busy: '', err: '', envs: envs.map(e => ({ id: e.id, codigo: e.codigo, estado: e.estado, orig: Object.fromEntries(itemsEnvio(e).map(i => [i.pid, i.n])), q: Object.fromEntries(itemsEnvio(e).map(i => [i.pid, i.n])),
+    // Lo que contó la sucursal y no coincide con lo que se mandó
+    r0: ['recibido', 'con_diferencia'].includes(e.estado) ? Object.fromEntries(itemsEnvio(e).filter(i => i.r != null && i.r !== i.n).map(i => [i.pid, i.r])) : {} })).map(E => ({ ...E, r: { ...E.r0 } })) };
   renderModal();
 }
 function htmlEdEnv(m) {
   const EST = { armado: 'Armado', en_camino: 'En camino', entregado: 'Entregado', recibido: 'Recibido', con_diferencia: 'Recibido con diferencia' };
   const bloque = (E, k) => { const pids = Object.keys(E.orig).map(Number).sort((a, b) => (S.P[a]?.nombre || '').localeCompare(S.P[b]?.nombre || ''))
       .concat((E.nuevos || []).filter(p => E.orig[p] == null));
-    const cambios = pids.filter(p => (+E.q[p] || 0) !== (E.orig[p] || 0)).length;
+    const mal = Object.keys(E.r0).map(Number); const cambios = pids.filter(p => (+E.q[p] || 0) !== (E.orig[p] || 0)).length + mal.filter(p => +E.r[p] !== E.r0[p]).length;
+    const contado = mal.length ? `<div class="ee-rec"><div class="row" style="justify-content:space-between;align-items:center"><b>Lo que contó la sucursal</b><button class="btn" data-act="eeCompleto" data-v="${k}">Todo llegó completo</button></div>
+      ${mal.map(p => `<div class="ee-fila${+E.r[p] !== E.r0[p] ? ' dif' : ''}"><span>${h(S.P[p]?.nombre || 'Producto ' + p)} <small class="muted">se mandó ${E.orig[p]}${+E.r[p] !== E.r0[p] ? ` · contaron ${E.r0[p]}` : ''}</small></span><label class="row" style="gap:8px;flex-wrap:nowrap"><small class="muted">Llegó</small><input class="ee-r" data-eer="${k}|${p}" inputmode="numeric" value="${E.r[p]}" aria-label="Cuánto llegó de ${h(S.P[p]?.nombre || '')}"></label></div>`).join('')}</div>` : '';
     const bq = norm(E.buscar || ''); const res = bq ? activos().filter(p => norm(p.nombre).includes(bq) && !pids.includes(p.id)).slice(0, 8) : [];
     const agregar = `<div class="ee-add"><input id="eebus-${k}" data-eebus="${k}" value="${h(E.buscar || '')}" placeholder="+ Agregar producto a este envío…" autocomplete="off" aria-label="Buscar producto para agregar a ${h(E.codigo)}">
       ${bq ? `<div class="ee-res">${res.length ? res.map(p => `<button class="ee-op" data-act="eeAdd" data-v="${k}|${p.id}">${h(p.nombre)} <span class="muted small">${h(S.cats.find(c => c.id === p.categoria_id)?.nombre || '')}</span></button>`).join('') : '<span class="muted small">No hay productos con ese nombre.</span>'}</div>` : ''}</div>`;
-    return `<div class="ee-env"><div class="row" style="justify-content:space-between;align-items:center"><b class="mono">${h(E.codigo)}</b><span class="pill neutral">${EST[E.estado] || h(E.estado)}</span></div>
+    return `<div class="ee-env"><div class="row" style="justify-content:space-between;align-items:center"><b class="mono">${h(E.codigo)}</b><span class="pill neutral">${EST[E.estado] || h(E.estado)}</span></div>${contado}${mal.length ? '<b>Lo que se mandó</b>' : ''}
       <div class="ee-lista">${pids.map(p => { const v = +E.q[p] || 0; const dif = v !== (E.orig[p] || 0);
         return `<div class="ee-fila${dif ? ' dif' : ''}"><span>${h(S.P[p]?.nombre || 'Producto ' + p)}${E.orig[p] == null ? ' <small class="pill ok">nuevo</small>' : dif ? ` <small class="muted">antes ${E.orig[p]}</small>` : ''}</span>
           <div class="paso-n${v ? ' con' : ''}"><button data-act="eeMenos" data-v="${k}|${p}" aria-label="Uno menos">−</button><input data-ee="${k}|${p}" inputmode="numeric" value="${v}" aria-label="Cantidad de ${h(S.P[p]?.nombre || '')}"><button data-act="eeMas" data-v="${k}|${p}" aria-label="Uno más">+</button></div></div>`; }).join('')}</div>${agregar}
@@ -912,9 +916,10 @@ async function eeGuardar(k) {
   const m = S.modal; const E = m.envs[+k]; if (!E || m.busy) return;
   const items = [...new Set([...Object.keys(E.orig), ...(E.nuevos || []).map(String)])].map(p => ({ producto_id: +p, cantidad: +E.q[p] || 0 })).filter(i => i.cantidad !== (E.orig[i.producto_id] || 0));
   m.busy = k; m.err = ''; renderModal();
-  try { const r = await rpc('editar_envio', { p_envio: E.id, p_items: items }); toast(r === 'eliminado' ? E.codigo + ' quedó vacío y se eliminó.' : E.codigo + ' corregido.');
+  const rec = Object.keys(E.r0).filter(p => +E.r[p] !== E.r0[p]).map(p => ({ producto_id: +p, recibido: +E.r[p] || 0 }));
+  try { const r = items.length ? await rpc('editar_envio', { p_envio: E.id, p_items: items }) : ''; if (rec.length && r !== 'eliminado') await rpc('corregir_recibido', { p_envio: E.id, p_items: rec }); toast(r === 'eliminado' ? E.codigo + ' quedó vacío y se eliminó.' : E.codigo + ' corregido.');
     await cargarOficina(); if (S.modal === m) abrirEdEnv(m.s, m.F); }
-  catch (e) { m.busy = ''; m.err = /editar_envio|function|404/i.test(errMsg(e)) ? 'Falta correr el SQL 30 en Supabase.' : errMsg(e); if (S.modal === m) renderModal(); }
+  catch (e) { m.busy = ''; m.err = /corregir_recibido/i.test(errMsg(e)) ? 'Falta correr el SQL 53 en Supabase.' : /editar_envio|function|404/i.test(errMsg(e)) ? 'Falta correr el SQL 30 en Supabase.' : errMsg(e); if (S.modal === m) renderModal(); }
 }
 function htmlLista(m) {
   if (m.destino === 'sem') return htmlConteoSem(m);
@@ -3649,6 +3654,7 @@ document.addEventListener('click', async ev => {
       case 'eiMas': case 'eiMenos': { const m = S.modal; m.q[v] = Math.max(0, (+m.q[v] || 0) + (a === 'eiMas' ? 1 : -1)); renderModal(); return; }
       case 'eiAdd': { const m = S.modal; m.nuevos.push(+v); m.q[v] = 1; m.buscar = ''; renderModal(); const el = document.querySelector(`[data-ei="${v}"]`); el?.focus(); el?.select(); el?.closest('.ee-fila')?.scrollIntoView({ block: 'nearest' }); return; }
       case 'eeMas': case 'eeMenos': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; E.q[p] = Math.max(0, (+E.q[p] || 0) + (a === 'eeMas' ? 1 : -1)); renderModal(); return; }
+      case 'eeCompleto': { const E = S.modal?.envs?.[+v]; if (!E) return; Object.keys(E.r0).forEach(p => { E.r[p] = +E.q[p] || 0; }); renderModal(); return; }
       case 'eeGuardar': await eeGuardar(v); return;
       case 'eeAdd': { const [k, p] = v.split('|'); const E = S.modal?.envs?.[+k]; if (!E) return; (E.nuevos ||= []).push(+p); E.q[p] = 1; E.buscar = ''; renderModal();
         const el = document.querySelector(`[data-ee="${k}|${p}"]`); el?.focus(); el?.select(); el?.closest('.ee-fila')?.scrollIntoView({ block: 'nearest' }); return; }
@@ -4030,6 +4036,7 @@ document.addEventListener('change', async ev => {
   if (ev.target.id === 'gasfoto') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; const g = S.t.gas; g.monto = $('gasmonto')?.value ?? g.monto; g.concepto = $('gascon')?.value ?? g.concepto; try { g.foto = await comprimir(f, 1600, 0.8); g.err = ''; } catch { toast('No se pudo abrir la foto.'); } render(); return; }
   if (ev.target.id === 'asfile') { const f = ev.target.files?.[0]; ev.target.value = ''; if (!f) return; try { const r = await comprimir(f, 640, 0.75); S.t.as.foto = { url: r.url, data: r.data, en: new Date().toISOString() }; pararSelfie(); render(); } catch { toast('No se pudo abrir la foto.'); } return; }
   if (ev.target.dataset?.ei && S.modal?.tipo === 'edIng') { S.modal.q[ev.target.dataset.ei] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); return; }
+  if (ev.target.dataset?.eer && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.eer.split('|'); const E = S.modal.envs[+k]; if (E) { E.r[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.dataset?.ee && S.modal?.tipo === 'edEnv') { const [k, p] = ev.target.dataset.ee.split('|'); const E = S.modal.envs[+k]; if (E) { E.q[p] = Math.max(0, parseInt(ev.target.value.replace(/\D/g, '') || '0', 10)); renderModal(); } return; }
   if (ev.target.id === 'invfoto' || ev.target.id === 'invfotocam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; if (files.length) await leerLista(files, 'inv'); return; }
   if (ev.target.id === 'ctfoto' || ev.target.id === 'ctcam') { const files = [...(ev.target.files || [])]; ev.target.value = ''; const m = S.modal; // el lector recibe 4 por vez: se leen todas, por tandas
