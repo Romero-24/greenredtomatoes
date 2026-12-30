@@ -337,7 +337,7 @@ function resultadoSemHTML(rows) {
   ${(X?.mitad || []).length ? `<div class="flash warn small">Se contaron entre semana, revise su diferencia: <b>${X.mitad.map(nom).join(', ')}</b>.</div>` : ''}
   ${K && !f ? '<div class="flash warn small">Falta la cinta semanal: lo que debía quedar puede salir más alto.</div>' : ''}
   ${semGrupoHTML()}
-  ${hay ? `<section class="panel stack" id="conteosem"><div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Resultado por producto">${bt('f', 'Faltó')}${bt('s', 'Sobró')}${K ? bt('c', 'Cuadra') : ''}</div>${K ? `<div class="row"><span class="muted small">Contado el ${fFecha(K.fecha)}</span>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>` : ''}</div><div>${porHoja(V[tab] || [], x => S.P[x.pid] || { nombre: x.nombre }).map(([s, l]) => `<h3 class="sem-sec">${h(s)}</h3>` + l.map(fila).join('')).join('') || '<div class="note">Nada en esta lista.</div>'}</div></section>` : ''}`;
+  ${S.sem.buscar ? semBuscaHTML(rows, hay ? F : [], fila) : semGrupo() === 'com' ? semComidaHTML(rows) : hay ? `<section class="panel stack" id="conteosem"><div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Resultado por producto">${bt('f', 'Faltó')}${bt('s', 'Sobró')}${K ? bt('c', 'Cuadra') : ''}</div>${K ? `<div class="row"><span class="muted small">Contado el ${fFecha(K.fecha)}</span>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>` : ''}</div><div>${porHoja(V[tab] || [], x => S.P[x.pid] || { nombre: x.nombre }).map(([s, l]) => `<h3 class="sem-sec">${h(s)}</h3>` + l.map(fila).join('')).join('') || '<div class="note">Nada en esta lista.</div>'}</div></section>` : ''}`;
 }
 function ctAbrir() {
   const K = S.sem.cie?.conteo, L = S.sem.lunes, sab = addDays(L, 5);
@@ -582,15 +582,36 @@ const HOJA_SEM = {
   mpr: 'Frijoles (porción)|Hashbrown|Tamal de pollo|Tamal de elote|Pasta con pollo|Chili beans|Picado de verduras|Dedos de queso|Chocolate caliente|Café de hervir|Harina de arroz|Harina de maíz|Arroz procesado|Pollo navideño',
   mps: 'Margarina Dany|Consomé de pollo|Consomé de carne|Sal libra|Sal sobre|Azúcar|Azúcar sobre|Ketchup|Mostaza|Atún con vegetales|Salsa ranchera|Polipel|Miel maple|Salsa picante|Vinagre blanco|Vinagre de manzana|Leche|Leche polvo|Maicena|Esencias|Aceite|Manteca|Mayonesa|Crema 1/4|Coditos|Detergente|Lejía|Lavaplatos|Harina todo uso',
 };
-let SEM_M; const semDe = p => { SEM_M ||= Object.fromEntries(HOJA.flatMap(([, [c]], i) => (HOJA_SEM[c] || '').split('|').filter(Boolean).map((n, j) => [norm(n), [i, j]]))); const x = (esMP(p) && SEM_M[norm(p.nombre)]) || hojaDe(p), mp = s => !!HOJA[s]?.[1][0].startsWith('mp');
-  if (!p.categoria_id || mp(x[0]) === esMP(p)) return x; const i = HOJA.findIndex(s => s[1].includes(p.categoria_id)); return [i < 0 ? HOJA.length : i, 999]; }; // cada vista solo usa sus secciones
-const semOrden = (a, b) => { const x = semDe(a), y = semDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
+let SEM_M; const semMP = p => { SEM_M ||= Object.fromEntries(HOJA.flatMap(([, [c]], i) => (HOJA_SEM[c] || '').split('|').filter(Boolean).map((n, j) => [norm(n), [i, j]]))); return SEM_M[norm(p?.nombre || '')]; };
+// En qué hoja del Excel va: mp = materia prima (también tamales y pan con pollo), com = comida de la central, ret = retail
+const semHoja = p => !p ? 'ret' : esMP(p) || semMP(p) ? 'mp' : p.categoria_id === 'coc' ? 'com' : 'ret';
+const semDe = p => { const x = semMP(p) || hojaDe(p), mp = s => !!HOJA[s]?.[1][0].startsWith('mp'); if (!p.categoria_id || mp(x[0]) === (semHoja(p) === 'mp')) return x; const i = HOJA.findIndex(s => s[1].includes(p.categoria_id)); return [i < 0 ? HOJA.length : i, 999]; }; // cada vista solo usa sus secciones
+// Comida: orden de la hoja CENTRAL del Excel
+const COMIDA = [/pechuga.*plancha/, /pechuga.*salsa/, /pollo 1\/4/, /rosti/, /^(wings|alitas|chunks)/, /filete/, /chorizo/, /deshilada|gui[sz]ada/, /chuleta|costilla/, /lomo|cerdo/, /milanesa/, /lasa|canelon/, /chow|pasta/, /crepa/, /enchilada/, /pescado|lonja/, /relleno|chilaquil/, /albondiga|tortita/, /sopa/, /fajita/, /burrito|chimichanga/, /quesadilla|baleada/, /^torta/, /taco/, /ensalada/, /^pan(es)? con pollo/, /^pan con ajo/, /pincho/, /nidito/, /hamburguesa|burger/, /pizza/, /chicharron/, /mango/, /zanahoria|apio/, /wrap/, /chia/, /pastel de platano/];
+const comidaPos = p => { const i = COMIDA.findIndex(x => x.test(norm(p.nombre))); return i < 0 ? COMIDA.length : i; };
+const semOrden = (a, b) => { if (semHoja(a) === 'com' && semHoja(b) === 'com') return comidaPos(a) - comidaPos(b) || a.nombre.localeCompare(b.nombre); const x = semDe(a), y = semDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
 // Productos agrupados por sección de la hoja, en su orden: [[sección, productos], …]
 const porHoja = (l, de = x => x) => { const m = new Map(); l.slice().sort((a, b) => semOrden(de(a), de(b))).forEach(x => { const s = semDe(de(x))[0]; if (!m.has(s)) m.set(s, []); m.get(s).push(x); }); return [...m].map(([s, v]) => [HOJA[s]?.[0] || 'Otros', v]); };
-// Cierre semanal: materia prima y retail son dos vistas. Abre en retail si no se contó materia prima (la de Soho se lleva en Cascadas)
-const semGrupo = () => { if (!hayMP()) return ''; if (S.sem.grupo) return S.sem.grupo; const it = S.sem.cie?.conteo?.items; return S.sem.suc === 'soho' || (it && !it.some(x => esMP(S.P[x.producto_id]))) ? 'ret' : 'mp'; };
-const enGrupo = pid => { const g = semGrupo(); return !g || (g === 'mp') === esMP(S.P[pid]); };
-const semGrupoHTML = () => !semGrupo() ? '' : `<div class="seg2 sem-grupo" role="group" aria-label="Tipo de producto">${[['mp', 'Materia prima'], ['ret', 'Retail']].map(([k, t]) => `<button data-act="semGrupo" data-v="${k}" aria-pressed="${semGrupo() === k}">${t}</button>`).join('')}</div>${S.sem.suc === 'soho' && semGrupo() === 'mp' ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b>.</div>' : ''}`;
+// Cierre semanal: materia prima, retail y comida, como las hojas del Excel. Abre en retail si no se contó materia prima (la de Soho se lleva en Cascadas)
+const semGrupo = () => { if (!hayMP()) return ''; if (S.sem.grupo) return S.sem.grupo; const it = S.sem.cie?.conteo?.items; return S.sem.suc === 'soho' || (it && !it.some(x => semHoja(S.P[x.producto_id]) === 'mp')) ? 'ret' : 'mp'; };
+const enGrupo = pid => { const g = semGrupo(); return !g || g === semHoja(S.P[pid]); };
+const semGrupoHTML = () => `<div class="row sem-barra">${!semGrupo() ? '' : `<div class="seg2 sem-grupo" role="group" aria-label="Tipo de producto">${[['mp', 'Materia prima'], ['ret', 'Retail'], ...(S.cats.some(c => c.id === 'coc') ? [['com', 'Comida']] : [])].map(([k, t]) => `<button data-act="semGrupo" data-v="${k}" aria-pressed="${!S.sem.buscar && semGrupo() === k}">${t}</button>`).join('')}</div>`}<input id="sembuscar" data-buscar="sem" value="${h(S.sem.buscar || '')}" placeholder="Buscar producto…" autocomplete="off" aria-label="Buscar producto"></div>${S.sem.suc === 'soho' && semGrupo() === 'mp' && !S.sem.buscar ? '<div class="note small">La materia prima de Soho se lleva en <b>Cascadas</b>.</div>' : ''}`;
+// Lo que se vendió de un plato: lo descontado o, si la cinta no lo ligó al producto, lo que dice la cinta con ese nombre
+const claveCom = t => clavePlato(t).replace(/^panes /, 'pan ');
+const vendioCom = r => r.venT || sum((S.sem.cs?.fila?.lectura?.items || []).filter(x => (x.producto_id == null || +x.producto_id === r.producto_id) && claveCom(x.texto) === claveCom(S.P[r.producto_id].nombre)).map(x => +x.cantidad || 0));
+const comTxt = r => { const v = vendioCom(r), d = r.entTodo - v; return { v, d, html: `<b class="${d < 0 ? 'neg' : d ? '' : 'pos'}">${d ? (d > 0 ? '+' : '−') + nTx(Math.abs(d)) : 'Cuadra'}</b>` }; };
+function semComidaHTML(rows) {
+  const L = rows.filter(r => S.P[r.producto_id] && semHoja(S.P[r.producto_id]) === 'com').map(r => ({ r, p: S.P[r.producto_id], ...comTxt(r) })).filter(x => x.r.entTodo || x.v).sort((a, b) => semOrden(a.p, b.p));
+  return `<section class="panel" id="semcomida"><div class="tbl-wrap"><table><thead><tr><th>Comida</th><th class="r">Enviado</th><th class="r">Cinta</th><th class="r">Diferencia</th></tr></thead><tbody>${L.map(x => `<tr><td><b>${h(x.p.nombre)}</b></td><td class="r">${nTx(x.r.entTodo)}</td><td class="r">${nTx(x.v)}</td><td class="r">${x.html}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Sin comida esta semana.</td></tr>'}</tbody></table></div></section>`;
+}
+// Buscador: busca en las tres hojas y dice en cuál está, aunque no se haya contado
+function semBuscaHTML(rows, F, fila) {
+  const b = norm(S.sem.buscar), de = Object.fromEntries(F.map(x => [x.pid, x])), N = { mp: 'Materia prima', ret: 'Retail', com: 'Comida' };
+  const L = rows.filter(r => { const p = S.P[r.producto_id]; return p && !esLibre(p) && norm(p.nombre).includes(b) && (p.activo || r.entTodo || r.venT || r.ini || r.contado); }).map(r => ({ r, p: S.P[r.producto_id] })).sort((x, y) => x.p.nombre.localeCompare(y.p.nombre)).slice(0, 40);
+  const una = ({ r, p }) => { if (de[p.id]) return fila(de[p.id]); const com = semHoja(p) === 'com', c = com ? comTxt(r) : null;
+    return `<div class="sem-fila"><div><b>${h(p.nombre)}</b><span class="muted">${com ? `Enviado ${nTx(r.entTodo)}, cinta ${nTx(c.v)}` : `Debía haber ${nTx(r.esperado)}`}</span></div><div class="r">${com ? (r.entTodo || c.v ? c.html : '<span class="muted">Sin movimiento</span>') : '<span class="muted">Sin contar</span>'}</div></div>`; };
+  return `<section class="panel" id="sembusca">${['mp', 'ret', 'com'].map(g => { const l = L.filter(x => semHoja(x.p) === g); return l.length ? `<h3 class="sem-sec">${N[g]}</h3>` + l.map(una).join('') : ''; }).join('') || '<div class="note">No hay productos con ese nombre.</div>'}</section>`;
+}
 // Ventas del último cierre de la sucursal, por forma de pago
 function cobradoKpi(suc) {
   const c = S.pagUlt?.[suc]; if (!c) return '';
@@ -2279,7 +2300,7 @@ function semCuadro(rows) {
   }).join('');
   return `<div class="tbl-wrap xl"><table><thead><tr><th rowspan="2" class="stick">Producto</th><th rowspan="2" class="d0">Inv. inicial</th><th rowspan="2">Faltante</th>${DAYN.map(d => `<th colspan="4" class="dayh d0">${d}</th>`).join('')}<th rowspan="2" class="d0">Inventario final</th><th rowspan="2">Entrada total</th><th rowspan="2">Venta total</th><th rowspan="2">Venta cinta</th><th rowspan="2">Diferencia</th><th rowspan="2" class="d0">Precio de costo</th><th rowspan="2">Total costo enviado</th><th rowspan="2">Total costo inv. inicial</th><th rowspan="2">Total costo semanal</th></tr>
   <tr>${DAYN.map(() => `<th class="d0">Inicia</th><th>Entra</th><th>Venta</th><th>Restante</th>`).join('')}</tr></thead>
-  <tbody>${body}<tr class="sub grand"><td class="stick">Total ${{ mp: 'materia prima', ret: 'retail' }[semGrupo()] || 'semana'}</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${G.ent}</td><td>${G.vcalc}</td><td>${G.cinta}</td><td class="${G.dif < 0 ? 'neg' : ''}">${G.dif}</td><td class="d0"></td><td>${money(G.cEnv)}</td><td>${money(G.cIni)}</td><td>${money(G.cEnv + G.cIni)}</td></tr></tbody></table></div>`;
+  <tbody>${body}<tr class="sub grand"><td class="stick">Total ${{ mp: 'materia prima', ret: 'retail', com: 'comida' }[semGrupo()] || 'semana'}</td><td colspan="30" class="d0"></td><td class="d0"></td><td>${G.ent}</td><td>${G.vcalc}</td><td>${G.cinta}</td><td class="${G.dif < 0 ? 'neg' : ''}">${G.dif}</td><td class="d0"></td><td>${money(G.cEnv)}</td><td>${money(G.cIni)}</td><td>${money(G.cEnv + G.cIni)}</td></tr></tbody></table></div>`;
 }
 
 const volverBanner = () => S.volver === 'compras' ? `<div><button class="btn" data-act="volver">← Volver al pedido</button></div>` : '';
@@ -3930,7 +3951,7 @@ document.addEventListener('click', async ev => {
         if (j < 0) { S.rec.pl.push({ clave, nombre: p.nombre, n: 0, manual: true, ...deReceta(null) }); j = S.rec.pl.length - 1; } plRender(`[data-pl="add|${j}"]`); return; }
       case 'ctAbrir': ctAbrir(); return;
       case 'semTab': S.sem.tab = v; break;
-      case 'semGrupo': S.sem.grupo = v; break;
+      case 'semGrupo': S.sem.grupo = v; S.sem.buscar = ''; break;
       case 'semPend': S.sem.pend = !S.sem.pend; break;
       case 'semDet': S.sem.det = { ...S.sem.det, [v]: !S.sem.det?.[v] }; break;
       case 'ctQuitarFila': S.modal.items.splice(+v, 1); renderModal(); return;
@@ -4021,7 +4042,7 @@ document.addEventListener('input', ev => {
   if (ev.target.dataset.buscar) {
     const t = ev.target.dataset.buscar, v = ev.target.value, id = ev.target.id, pos = ev.target.selectionStart;
     if (t === 'cdet') { const box = $('det-tabla'); if (box && S.modal?.det) box.innerHTML = detalleFilas(S.modal.det.filter(r => r.tenia || r.entro || r.vendio || r.contado || r.esperado), v); return; }
-    if (t === 'cd') S.t.cd.buscar = v; else if (t === 'mer') S.t.mer.buscar = v; else if (t === 'inv') S.inv.buscar = v; else if (t === 'ing') S.ing.buscar = v; else if (t === 'dist') S.dist.buscar = v; else if (t === 'prod') S.pbuscar = v; else if (t === 'oc') S.oc.buscar = v; else if (t === 'ocp') S.oc.pbus = v; else if (t === 'pp') S.ppBuscar = v; else if (t === 'ext') S.ext.buscar = v;
+    if (t === 'cd') S.t.cd.buscar = v; else if (t === 'mer') S.t.mer.buscar = v; else if (t === 'inv') S.inv.buscar = v; else if (t === 'sem') S.sem.buscar = v; else if (t === 'ing') S.ing.buscar = v; else if (t === 'dist') S.dist.buscar = v; else if (t === 'prod') S.pbuscar = v; else if (t === 'oc') S.oc.buscar = v; else if (t === 'ocp') S.oc.pbus = v; else if (t === 'pp') S.ppBuscar = v; else if (t === 'ext') S.ext.buscar = v;
     else if (t === 'cc') { S.modal.buscar = v; renderModal(); } if (t !== 'cc') render();
     const el = $(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return;
   }

@@ -577,3 +577,4 @@ input.vt-add{width:100%;padding:0 16px}
 .ee-r{width:74px;height:40px;text-align:center;font-size:17px}
 .sem-sec{margin:16px 0 0;padding:6px 12px;background:var(--surface-2,#f3f1ea);font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--olive)}.sem-sec:first-child{margin-top:0}.sem-sec+.sem-fila{border-top:0}
 .sem-grupo{align-self:flex-start}.sem-grupo button{font-size:16px;padding:10px 20px}
+.sem-barra{gap:12px;flex-wrap:wrap}.sem-barra #sembuscar{flex:1;min-width:200px;max-width:340px}
