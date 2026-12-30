@@ -90,7 +90,7 @@ const ST = {
   en_camino: '<span class="pill warn">En camino</span>', entregado: '<span class="pill warn">Entregado, sin recibir</span>',
   recibido: '<span class="pill ok">Recibido completo</span>', con_diferencia: '<span class="pill bad">Recibido con diferencia</span>',
 };
-const stEnv = e => S.envOk && e.estado === 'recibido' && /^Registrado por /.test(e.recibido_por || '') ? '<span class="pill ok">Enviado</span>' : ST[e.estado] || h(e.estado);
+const stEnv = e => S.envOk && e.estado === 'recibido' && /^Registrado por /.test(e.recibido_por || '') ? '<span class="pill ok">Enviado</span>' : S.envOk && (e.estado === 'en_camino' || e.estado === 'entregado') ? '<span class="pill warn">Por recibir</span>' : ST[e.estado] || h(e.estado);
 const ST_OC = { pedida: '<span class="pill neutral">Pedido</span>', parcial: '<span class="pill warn">Llegó una parte</span>', recibida: '<span class="pill ok">Recibido</span>', cancelada: '<span class="pill neutral" style="opacity:.6">Cancelado</span>' };
 // Colores fijos por sucursal (paleta categórica validada; el color sigue a la sucursal, no a su posición en un ranking)
 const PAL = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'];
@@ -845,6 +845,13 @@ async function cocGuardar() {
     if (S.modal === m) S.modal = null; render(); toast(pon.length ? 'Hoja de cocina guardada: ' + sum(pon.map(x => x.unidades)) + ' unidades. ' + (S.envOk ? 'Falta revisar y enviar.' : 'Revise y mande a armar.') : 'Todo lo de esa hoja ya estaba enviado.');
   } catch (e) { m.busy = false; toast('No se pudo guardar: ' + h(errMsg(e))); if (S.modal === m) renderModal(); }
 }
+// Facturas por caja: "PET x 24" con 2 son 48 unidades. Si la línea no lo dice, vale lo que diga otra del mismo producto. Lo que ya viene en unidades no cambia
+const porCaja = t => { const m = String(t || '').match(/(?:^|[\s\d])[x×*]\s*(\d{1,3})(?![\d.,]|\s*(?:ml|gr?s?|kg|oz|lts?|l|lb)\b)/i); return m && +m[1] >= 6 && +m[1] <= 100 ? +m[1] : 0; };
+function cajasAUnidades(items) {
+  const de = {}; for (const it of items) { const n = porCaja(it.texto); if (n && it.pid) de[it.pid] ??= n; }
+  for (const it of items) { const n = porCaja(it.texto) || de[it.pid], c = +it.cant; if (!n || !(c > 0) || c >= n || !Number.isInteger(c)) continue;
+    it.cant = String(c * n); it.detalle = [it.detalle, c + (c === 1 ? ' caja' : ' cajas') + ' × ' + n].filter(Boolean).join(' · '); }
+}
 async function leerLista(files, destino = 'ing') {
   files = files.slice(0, 4);
   const sem = destino === 'sem', cuenta = sem || destino === 'inv';   // hoja de conteo: vale el 0
@@ -867,6 +874,7 @@ async function leerLista(files, destino = 'ing') {
       if (sem) leidos.forEach(it => { if (it.cant !== '' && !/^\d+$/.test(it.cant)) { it.detalle = [it.detalle, 'dice ' + it.cant].filter(Boolean).join(' · '); it.cant = ''; } });
       // En fotos encimadas sale dos veces la misma fila: si es igual, queda una
       m.items = sem ? [...m.items, ...leidos].filter((it, i, a) => !it.pid || it.cant === '' || a.findIndex(x => +x.pid === +it.pid && x.cant === it.cant) === i) : leidos;
+      if (!cuenta) cajasAUnidades(m.items);
       m.obs = data.lectura.observaciones || '';
       if (!m.items.length) m.err = 'La lista no tiene productos con cantidad.';
     }
@@ -956,7 +964,9 @@ function listaPoner() {
     S.inv.todos = true; S.inv.buscar = ''; if (m.items.some(it => it.usar && esMP(S.P[it.pid]))) S.inv.grupo = S.inv.grupo === 'ret' ? 'todo' : S.inv.grupo;
     S.modal = null; render(); toast(n + (n === 1 ? ' producto quedó' : ' productos quedaron') + ' en Contado. Revise y guarde el ajuste.'); return;
   }
-  for (const it of m.items) if (it.usar && it.pid && +it.cant > 0) { S.ing.qty[it.pid] = String(Math.round(+it.cant)); n++; }
+  // Varias líneas pueden ser el mismo producto (Be Light limón, manzana, jamaica): se suman
+  const T = {}; for (const it of m.items) if (it.usar && it.pid && +it.cant > 0) T[it.pid] = (T[it.pid] || 0) + +it.cant;
+  for (const [pid, c] of Object.entries(T)) { S.ing.qty[pid] = String(Math.round(c)); n++; }
   S.modal = null; render(); toast(n + (n === 1 ? ' producto quedó' : ' productos quedaron') + ' en el carrito. Revise contra lo que llegó.');
   setTimeout(() => $('ingcarro')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
 }
@@ -2024,6 +2034,7 @@ function envioCard(e) {
   const items = itemsEnvio(e); const total = sum(items.map(i => i.n)); const recibido = e.estado === 'recibido' || e.estado === 'con_diferencia';
   let st = ST[e.estado] || h(e.estado), act = '';
   if (e.estado === 'armado') { st += ` <span class="muted small">armó ${h(e.armado_por || '')} · ${fCuando(e.armado_en)}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn primary" data-act="salirEnv" data-v="${e.id}">Salió de bodega</button>`; }
+  else if (S.envOk && (e.estado === 'en_camino' || e.estado === 'entregado')) { st = `<span class="pill warn">Por recibir</span> <span class="muted small">por ${h(e.salio_por || '')} · ${fCuando(e.salio_en)}</span>`; act = (DIST_EDITABLE && puedeDistribuir() ? `<button class="btn" data-act="dEdEnv" data-v="${e.sucursal_id}" data-f="${e.fecha}">Editar</button>` : '') + `<button class="btn primary" data-act="qrEnv" data-v="${e.id}">${ICON.qr} Mostrar QR</button>`; }
   else if (e.estado === 'en_camino') { st += ` <span class="muted small">salió ${fCuando(e.salio_en)} · ${h(e.salio_por || '')}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn" data-act="dEntr" data-v="${e.id}">Marcar entregado</button><button class="btn primary" data-act="qrEnv" data-v="${e.id}">${ICON.qr} Mostrar QR</button>`; }
   else if (e.estado === 'entregado') { st += ` <span class="muted small">dejado ${fCuando(e.entregado_en)} · ${h(e.entregado_por || '')}</span>`; act = `<button class="btn danger" data-act="anularEnv" data-v="${e.id}">Anular</button><button class="btn primary" data-act="qrEnv" data-v="${e.id}">${ICON.qr} Mostrar QR</button>`; }
   else { st = stEnv(e) + ` <span class="muted small">${h((e.recibido_por || '').replace(/^Registrado por /, S.envOk ? 'por ' : 'Registrado por '))} · ${new Date(e.recibido_en) > new Date() ? 'entra ' : ''}${fCuando(e.recibido_en)}</span>`; if (S.envOk && DIST_EDITABLE && puedeDistribuir()) act = `<button class="btn" data-act="dEdEnv" data-v="${e.sucursal_id}" data-f="${e.fecha}">Editar</button>`; }
@@ -2806,7 +2817,7 @@ function tRecibir() {
 /* ---------- Recepción por QR: se escanea el código del envío y se cuenta lo que llegó, sin ver lo que se envió ---------- */
 function tQr() {
   return `<button class="back" data-act="tview" data-v="recibir">← Envíos</button><h1>Escanee el QR del envío</h1>
-  <div class="scan-grid"><div class="stack"><div class="cam" id="cam"><div class="frame"><div class="laser"></div></div><div class="cap" id="camcap">Iniciando cámara…</div></div></div>
+  <div class="scan-grid"><div class="stack"><div class="cam" id="cam"><div class="frame qr-fr"><div class="laser"></div></div><div class="cap" id="camcap">Iniciando cámara…</div></div></div>
    <div class="stack"><div id="scanmsg">${S.t.qrMsg ? `<div class="flash ${S.t.qrMsg.k}">${S.t.qrMsg.t}</div>` : ''}</div>
     
     <div class="row"><input id="qrcode" class="mono" placeholder="ENV-0123" style="flex:1;min-width:0;height:52px;font-size:18px;text-transform:uppercase" autocomplete="off"><button class="tbtn primary" data-act="qrManual">Abrir</button></div></div></div>`;
@@ -2831,7 +2842,7 @@ async function abrirRecepcion(codigo) {
   let pids = null, err = '';
   try { const r = await q(sb.rpc('envio_para_recibir', { p_codigo: codigo })); pids = r.map(x => x.producto_id); if (r[0]) { const c = store.get('envItems', null) || {}; c[r[0].id] = pids; store.set('envItems', c); } if (!e && r[0]) S.t.envios.push({ id: r[0].id, codigo }); }
   catch (x) { if (esRed(x) && e) pids = (store.get('envItems', null) || {})[e.id] || null; else err = errMsg(x); if (esRed(x)) S.t.online = false; }
-  if (!pids) { S.t.qrMsg = { k: 'bad', t: h(err || 'Sin internet y este envío no estaba guardado en la tablet. Conéctese e intente de nuevo.') }; if (S.t.view !== 'qr') S.t.view = 'qr'; render(); return; }
+  if (!pids) { S.t.qrMsg = /ya fue recibido/i.test(err) ? { k: 'ok', t: `<b>${h(codigo)}</b> ya está recibido.` } : { k: 'bad', t: h(err || 'Sin internet y este envío no estaba guardado en la tablet. Conéctese e intente de nuevo.') }; const el = S.t.view === 'qr' && $('scanmsg'); if (el) { el.innerHTML = `<div class="flash ${S.t.qrMsg.k}">${S.t.qrMsg.t}</div>`; return; } S.t.view = 'qr'; render(); return; }
   const id = e?.id || S.t.envios.find(x => x.codigo === codigo)?.id;
   S.t.qrMsg = null; S.t.rc = { envio: id, codigo, pids, cnt: {} }; S.t.view = 'rc'; render();
 }
@@ -2885,20 +2896,40 @@ let CAM = null;
 async function iniciarCam() {
   const box = $('cam'); if (!box || CAM) return; const cap = $('camcap');
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+    if (!box.isConnected || CAM) { stream.getTracks().forEach(t => t.stop()); return; }
     const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.setAttribute('playsinline', ''); v.srcObject = stream; box.prepend(v); await v.play();
     CAM = { stream, v, timer: null, reader: null }; if (cap) cap.textContent = S.t.view === 'qr' ? 'Apunte la cámara al código QR' : 'Apunte la cámara a la etiqueta';
-    if ('BarcodeDetector' in window) {
-      const det = new window.BarcodeDetector({ formats: ['code_128', 'qr_code', 'ean_13', 'code_39'] });
-      const tick = async () => { if (!CAM) return; try { const r = await det.detect(v); if (r[0]) onScan(r[0].rawValue); } catch { } CAM.timer = setTimeout(tick, 200); }; tick();
-    } else {
-      await cargarScript('https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js');
-      const reader = new window.ZXing.BrowserMultiFormatReader(); CAM.reader = reader;
-      reader.decodeFromVideoElementContinuously(v, res => { if (res) onScan(res.getText()); });
-    }
+    stream.getVideoTracks()[0]?.applyConstraints?.({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { });
+    leerCam(CAM, S.t.view === 'qr');
   } catch (e) {
     box.innerHTML = `<div class="camoff"><b>No se pudo abrir la cámara</b><span>${/Permission|NotAllowed/i.test(e.name + e.message) ? 'Permita el acceso a la cámara en el navegador y vuelva a intentar.' : h(errMsg(e))}</span><span>Puede escribir el código ${S.t.view === 'qr' ? 'a la derecha' : 'abajo'}.</span><button class="tbtn" data-act="camRetry">Reintentar</button></div>`;
   }
+}
+// Lee la cámara sin parar. Primero con el lector de la tablet; si no lo tiene (iPad) o no encuentra nada, con el de la app.
+const JSQR = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js', ZX = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js';
+function leerCam(cam, qr) {
+  let det = null, zx = null, n = 0; const cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true });
+  try { if ('BarcodeDetector' in window) det = new window.BarcodeDetector({ formats: qr ? ['qr_code'] : ['code_128', 'qr_code', 'ean_13', 'code_39'] }); } catch { }
+  let cargando = false; const cargar = () => { if (cargando || (qr ? window.jsQR : window.ZXing)) return; cargando = true;
+    cargarScript(qr ? JSQR : ZX).catch(() => { document.querySelector(`script[src="${qr ? JSQR : ZX}"]`)?.remove(); const c = $('camcap'); if (!det && c) c.textContent = 'Sin internet: escriba el código.'; }).finally(() => { setTimeout(() => { cargando = false; }, 2000); }); };
+  // El QR se busca en toda la imagen y, por turnos, solo en el centro para leerlo de lejos
+  const conApp = v => {
+    if (!qr) { zx ||= new window.ZXing.BrowserMultiFormatReader(); return zx.decode(v).getText(); }
+    const w = v.videoWidth, h2 = v.videoHeight, k = n++ % 2 ? 0.55 : 1, sw = w * k, sh = h2 * k, e = Math.min(1, 900 / Math.max(sw, sh));
+    cv.width = Math.round(sw * e); cv.height = Math.round(sh * e); x.drawImage(v, (w - sw) / 2, (h2 - sh) / 2, sw, sh, 0, 0, cv.width, cv.height);
+    return window.jsQR(x.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data;
+  };
+  const tick = async () => {
+    if (CAM !== cam) return; let c = '';
+    if (cam.v.videoWidth) {
+      if (det) try { c = (await det.detect(cam.v))[0]?.rawValue || ''; } catch { }
+      if (!c) { if (qr ? window.jsQR : window.ZXing) { try { c = conApp(cam.v) || ''; } catch { } } else cargar(); }
+    }
+    if (CAM !== cam) return; if (c) onScan(c);
+    if (CAM === cam) cam.timer = setTimeout(tick, 150);
+  };
+  tick();
 }
 function pararCam() { if (!CAM) return; clearTimeout(CAM.timer); try { CAM.reader?.reset(); } catch { } CAM.stream.getTracks().forEach(t => t.stop()); CAM = null; }
 const cargarScript = src => new Promise((ok, mal) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });

@@ -572,3 +572,4 @@ input.vt-add{width:100%;padding:0 16px}
 .sem-det-b{display:flex;align-items:center;gap:12px;width:100%;border:0;background:transparent;padding:0;text-align:left;color:var(--ink);font-size:16px}
 .sem-det-b i{margin-left:auto;font-style:normal;font-size:22px;line-height:1;color:var(--muted)}.sem-det .stack{margin-top:16px}
 @media (max-width:640px){.sem-kpis{grid-template-columns:1fr}.sem-kpis .kpi b{font-size:28px}}
+.cam .frame.qr-fr{width:auto;height:68%;aspect-ratio:1}
