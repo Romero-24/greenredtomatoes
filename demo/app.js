@@ -582,7 +582,8 @@ const HOJA_SEM = {
   mpr: 'Frijoles (porción)|Hashbrown|Tamal de pollo|Tamal de elote|Pasta con pollo|Chili beans|Picado de verduras|Dedos de queso|Chocolate caliente|Café de hervir|Harina de arroz|Harina de maíz|Arroz procesado|Pollo navideño',
   mps: 'Margarina Dany|Consomé de pollo|Consomé de carne|Sal libra|Sal sobre|Azúcar|Azúcar sobre|Ketchup|Mostaza|Atún con vegetales|Salsa ranchera|Polipel|Miel maple|Salsa picante|Vinagre blanco|Vinagre de manzana|Leche|Leche polvo|Maicena|Esencias|Aceite|Manteca|Mayonesa|Crema 1/4|Coditos|Detergente|Lejía|Lavaplatos|Harina todo uso',
 };
-let SEM_M; const semDe = p => { SEM_M ||= Object.fromEntries(HOJA.flatMap(([, [c]], i) => (HOJA_SEM[c] || '').split('|').filter(Boolean).map((n, j) => [norm(n), [i, j]]))); return (esMP(p) && SEM_M[norm(p.nombre)]) || hojaDe(p); };
+let SEM_M; const semDe = p => { SEM_M ||= Object.fromEntries(HOJA.flatMap(([, [c]], i) => (HOJA_SEM[c] || '').split('|').filter(Boolean).map((n, j) => [norm(n), [i, j]]))); const x = (esMP(p) && SEM_M[norm(p.nombre)]) || hojaDe(p), mp = s => !!HOJA[s]?.[1][0].startsWith('mp');
+  if (!p.categoria_id || mp(x[0]) === esMP(p)) return x; const i = HOJA.findIndex(s => s[1].includes(p.categoria_id)); return [i < 0 ? HOJA.length : i, 999]; }; // cada vista solo usa sus secciones
 const semOrden = (a, b) => { const x = semDe(a), y = semDe(b); return x[0] - y[0] || x[1] - y[1] || a.nombre.localeCompare(b.nombre); };
 // Productos agrupados por sección de la hoja, en su orden: [[sección, productos], …]
 const porHoja = (l, de = x => x) => { const m = new Map(); l.slice().sort((a, b) => semOrden(de(a), de(b))).forEach(x => { const s = semDe(de(x))[0]; if (!m.has(s)) m.set(s, []); m.get(s).push(x); }); return [...m].map(([s, v]) => [HOJA[s]?.[0] || 'Otros', v]); };
