@@ -313,63 +313,29 @@ function filaSemana(r) {
 /* ---------- Cinta semanal (SQL 46): se compara con la suma de los cierres diarios. Con el SQL 47 descuenta lo que falte ---------- */
 async function cargarCintaSem(suc, lun) {
   S.sem.cie = await sb.rpc('cierre_semana', { p_sucursal: suc, p_lunes: lun }).then(r => r.error ? null : r.data, () => null);
-  const C = S.sem.cs = { ok: false, fila: null, items: [], platos: [] };
+  const C = S.sem.cs = { ok: false, fila: null };
   const { data, error } = await sb.from('cintas_semana').select('*').eq('sucursal_id', suc).eq('lunes', lun);
-  if (error) return; C.ok = true; C.fila = (data || [])[0] || null; if (!C.fila) return;
-  const ids = (S.sem.cierres || []).map(c => c.id); if (!ids.length) return;
-  const [it, pl] = await Promise.all([q(sb.from('cierre_items').select('cierre_id,producto_id,vendidos').in('cierre_id', ids).gt('vendidos', 0).order('cierre_id').order('producto_id').limit(5000)),
-    sb.from('cierre_platos').select('cierre_id,clave,nombre,cantidad').in('cierre_id', ids).then(r => r.data || [], () => [])]);
-  C.items = it; C.platos = pl;
-}
-// Junta cada línea de la cinta semanal con la misma línea de las cintas diarias. La caja imprime igual el nombre los siete días, por eso manda el texto.
-// Lo registrado en el cierre (vendidos) solo cuenta si el cierre no tiene cinta leída, o si coincide con la semanal: alguien corrigió la lectura a mano.
-function compararCintaSem(cinta, cierres, items, platos) {
-  const padre = {}, raiz = k => { padre[k] ??= k; while (padre[k] !== k) k = padre[k]; return k; }, unir = (a, b) => { a = raiz(a); b = raiz(b); if (a !== b) padre[a] = b; };
-  const sem = {}, dia = {}, reg = {}, nombre = {}, conCinta = new Set(), pon = (o, k, n) => { raiz(k); o[k] = (o[k] || 0) + (+n || 0); };
-  for (const c of cierres) { const vistos = new Set(), L = c.cinta_lectura?.items || []; if (L.length) conCinta.add(c.id);
-    for (const x of L) { const t = 't:' + clavePlato(x.texto); if (t === 't:') continue; nombre[t] ??= x.texto; vistos.add(t.slice(2)); pon(dia, t, x.cantidad);
-      if (x.producto_id != null) unir(t, 'p:' + x.producto_id); else pon(reg, t, x.cantidad); }
-    for (const p of platos) if (p.cierre_id === c.id && !vistos.has(p.clave)) { const t = 't:' + p.clave; nombre[t] ??= p.nombre; pon(dia, t, p.cantidad); pon(reg, t, p.cantidad); } }
-  for (const x of items) { const p = 'p:' + x.producto_id; pon(reg, p, x.vendidos); if (!conCinta.has(x.cierre_id)) pon(dia, p, x.vendidos); }
-  for (const x of cinta?.items || []) { const t = 't:' + clavePlato(x.texto); if (t === 't:') continue; const nuevo = !padre[t]; nombre[t] ??= x.texto; pon(sem, t, x.cantidad);
-    if (nuevo && x.producto_id != null) unir(t, 'p:' + x.producto_id); }
-  const G = {}; for (const k in padre) { const g = G[raiz(k)] ||= { sem: 0, dia: 0, reg: 0, prods: [], textos: [] }; g.sem += sem[k] || 0; g.dia += dia[k] || 0; g.reg += reg[k] || 0; if (k[0] === 'p') g.prods.push(+k.slice(2)); else g.textos.push(nombre[k]); }
-  return Object.values(G).filter(g => g.sem || g.dia).map(g => { const d = g.sem && g.reg === g.sem ? g.reg : g.dia; return { ...g, dia: d, dif: +(d - g.sem).toFixed(4), nombre: (g.prods.length ? g.prods.map(p => S.P[p]?.nombre || 'Producto ' + p) : g.textos).join(' / ') }; })
-    .sort((a, b) => (Math.abs(b.dif) - Math.abs(a.dif)) || a.nombre.localeCompare(b.nombre));
+  if (error) return; C.ok = true; C.fila = (data || [])[0] || null;
 }
 const m2 = v => (v < 0 ? '−' : '') + '$' + Math.abs(+v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); // totales: 2 decimales
 const semDet = (k, t, sub, cuerpo) => { const ab = S.sem.det?.[k]; return `<section class="panel sem-det" id="det-${k}"><button class="sem-det-b" data-act="semDet" data-v="${k}" aria-expanded="${!!ab}"><b>${t}</b><span class="muted small">${sub}</span><i aria-hidden="true">${ab ? '−' : '+'}</i></button>${ab ? `<div class="stack">${cuerpo()}</div>` : ''}</section>`; };
-// Detalle: la cinta semanal contra las diarias
-function cintaSemHTML(G) {
-  const C = S.sem.cs, f = C?.fila; if (!f) return '';
-  const L = S.sem.lunes, cs = S.sem.cierres || [], X = S.sem.cie, puede = !X || X.puede, malas = G.filter(g => g.dif), ver = S.sem.csTodo ? G : malas;
-  const dias = sum(cs.map(c => c.cinta_total)), dif = f.total == null ? null : +(dias - +f.total).toFixed(2);
-  const faltan = DAYS.map((_, i) => addDays(L, i)).filter(d => d <= hoy() && !cs.some(c => c.fecha === d));
-  const signo = d => `<b class="${d < 0 ? 'neg' : 'pos'}">${d > 0 ? '+' : ''}${nTx(d)}</b>`, nom = p => h(S.P[p]?.nombre || 'Producto ' + p), e = (X?.extra || []).filter(x => +x.extra > 0);
-  return semDet('cintas', 'Comparar cintas', malas.length ? malas.length + (malas.length === 1 ? ' diferencia' : ' diferencias') : 'Cuadra', () => `<div class="row" style="justify-content:space-between"><span>Semanal <b>${f.total == null ? '—' : m2(+f.total)}</b> · Diarias <b>${m2(dias)}</b> <span class="muted small">${cs.length} ${cs.length === 1 ? 'día' : 'días'}</span>${dif ? ` · <b class="neg">Diferencia ${m2(dif)}</b>` : ''}</span>${puede ? '<div class="row"><button class="btn" data-act="csVer">Ver o corregir</button><button class="btn" data-act="csAbrir">Leer otra vez</button></div>' : ''}</div>
-   ${faltan.length ? `<span class="muted small">Sin cierre: ${faltan.map(fFecha).join(', ')}. ${X?.descuenta ? 'Lo vendido se descontó con la cinta semanal.' : 'Lo vendido esos días no se ha descontado.'}</span>` : ''}
-   <div class="seg2" role="group" aria-label="Productos de las cintas"><button data-act="csTodo" data-v="0" aria-pressed="${!S.sem.csTodo}">Solo diferencias</button><button data-act="csTodo" data-v="1" aria-pressed="${!!S.sem.csTodo}">Todos</button></div>
-   ${ver.length ? `<div class="tbl-wrap" style="max-height:60vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Semanal</th><th class="r">Diarias</th><th class="r">Dif.</th></tr></thead><tbody>${ver.map(g => `<tr><td>${h(g.nombre)}${g.prods.length && g.textos.length ? `<br><span class="muted small">${h(g.textos.join(' · '))}</span>` : ''}</td><td class="r">${nTx(g.sem)}</td><td class="r">${nTx(g.dia)}</td><td class="r">${g.dif ? signo(g.dif) : '<span class="muted">0</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="note">Todo cuadra con los cierres diarios.</div>'}
-   ${e.length ? `<details class="cie-det"><summary><b>Descontó del inventario</b> <span class="muted small">${e.length} ${e.length === 1 ? 'producto' : 'productos'}, lo que no estaba en las diarias</span></summary><div class="tbl-wrap" style="max-height:50vh;overflow:auto"><table><thead><tr><th>Producto</th><th class="r">Semanal</th><th class="r">Ya en diarias</th><th class="r">Descontó</th></tr></thead><tbody>${e.map(x => `<tr><td>${nom(x.producto_id)}${x.sucursal_id !== S.sem.suc ? ` <span class="muted small">${h(sucNombre(x.sucursal_id))}</span>` : ''}</td><td class="r">${nTx(x.semana)}</td><td class="r">${nTx(x.dias)}</td><td class="r"><b>${nTx(x.extra)}</b></td></tr>`).join('')}</tbody></table></div></details>` : ''}`);
-}
 // Resultado de la semana: cuánto vendió, cuánto faltó y cuánto sobró
-function resultadoSemHTML(rows, G) {
+function resultadoSemHTML(rows) {
   const C = S.sem.cs, X = S.sem.cie, K = X?.conteo, f = C?.fila, cs = S.sem.cierres || [], O = isOwner(), puedeC = C?.ok && (!X || X.puede), nom = p => h(S.P[p]?.nombre || 'Producto ' + p);
   const F = (K ? K.items.map(x => ({ pid: x.producto_id, debia: x.debia, cont: x.contado })) : rows.filter(r => r.dif).map(r => ({ pid: r.producto_id, debia: r.esperado, cont: r.contado })))
     .map(x => ({ ...x, dif: +(x.cont - x.debia).toFixed(4), nombre: S.P[x.pid]?.nombre || 'Producto ' + x.pid, costo: S.costos[x.pid] })).sort((a, b) => Math.abs(b.dif) - Math.abs(a.dif) || a.nombre.localeCompare(b.nombre));
   const T = { f: F.filter(x => x.dif < 0), s: F.filter(x => x.dif > 0), c: F.filter(x => !x.dif) }, hay = !!(K || F.length), val = l => Math.abs(sum(l.map(x => x.dif * (x.costo || 0)))), uni = l => nTx(Math.abs(sum(l.map(x => x.dif)))), np = l => l.length + (l.length === 1 ? ' producto' : ' productos');
-  const dias = sum(cs.map(c => c.cinta_total)), dif = f?.total == null ? null : +(dias - +f.total).toFixed(2), pend = f && X?.descuenta ? X.pendientes || [] : [];
+  const dias = sum(cs.map(c => c.cinta_total)), pend = f && X?.descuenta ? X.pendientes || [] : [];
   const tab = S.sem.tab || 'f', kpi = (t, l, cls) => `<div class="kpi ${hay && l.length ? cls : ''}"><span class="muted">${t}</span><b class="num">${!hay ? '—' : O ? (l.length && !val(l) ? 'Sin costo' : m2(val(l))) : uni(l)}</b><span class="muted">${!hay ? 'Falta el conteo' : (O ? '' : 'unidades · ') + np(l)}</span></div>`;
   const fila = x => `<div class="sem-fila"><div><b>${h(x.nombre)}</b><span class="muted">Debía haber ${nTx(x.debia)}, contaron ${nTx(x.cont)}</span></div><div class="r"><b class="${x.dif < 0 ? 'neg' : x.dif ? '' : 'pos'}">${x.dif ? (x.dif < 0 ? (x.dif === -1 ? 'Falta ' : 'Faltan ') : x.dif === 1 ? 'Sobra ' : 'Sobran ') + nTx(Math.abs(x.dif)) : 'Cuadra'}</b>${O && x.dif ? `<span class="muted">${x.costo ? m2(Math.abs(x.dif * x.costo)) : 'Sin costo'}</span>` : ''}</div></div>`;
   const bt = (k, t) => `<button data-act="semTab" data-v="${k}" aria-pressed="${tab === k}">${t} ${T[k].length}</button>`, falta = [puedeC && !f ? '<button class="btn primary" data-act="csAbrir">Agregar cinta semanal</button>' : '', X?.puede && !K ? '<button class="btn primary" data-act="ctAbrir">Agregar conteo</button>' : ''].join('');
   return `${falta ? `<div class="row">${falta}</div>` : ''}
   ${f && X && !X.descuenta ? `<div class="flash warn row" style="justify-content:space-between"><span>Esta cinta todavía no descuenta del inventario.</span>${X.puede ? '<button class="btn primary" data-act="csRecalc">Descontar</button>' : ''}</div>` : ''}
-  <div class="kpis sem-kpis"><div class="kpi"><span class="muted">Vendió</span><b class="num">${m2(f?.total ?? dias)}</b>${dif == null ? `<span class="muted">${cs.length} ${cs.length === 1 ? 'día' : 'días'}</span>` : dif ? `<span class="neg">Las diarias suman ${m2(dias)}</span>` : '<span class="pos">Cintas cuadran</span>'}</div>${kpi('Faltó', T.f, 'bad')}${kpi('Sobró', T.s, '')}</div>
+  <div class="kpis sem-kpis"><div class="kpi"><span class="muted">Vendió</span><b class="num">${m2(f?.total ?? dias)}</b>${!f ? '<span class="muted">Suma de los cierres diarios</span>' : puedeC ? '<button class="linkbtn" data-act="csVer">Ver cinta semanal</button>' : '<span class="muted">Cinta semanal</span>'}</div>${kpi('Faltó', T.f, 'bad')}${kpi('Sobró', T.s, '')}</div>
   ${pend.length ? `<div class="stack" style="gap:8px"><button class="sem-aviso" data-act="semPend" aria-expanded="${!!S.sem.pend}">${pend.length === 1 ? 'Falta 1 receta' : `Faltan ${pend.length} recetas`}</button>${S.sem.pend ? `<div class="cie-pend">${pend.map((p, i) => `<span>${h(p.nombre)} <b>${nTx(p.cantidad)}</b>${O && S.recOk ? ` <button class="linkbtn" data-act="csReceta" data-v="${i}">Agregar receta</button>` : ''}</span>`).join('')}${X.puede ? '<button class="btn" data-act="csRecalc">Volver a calcular</button>' : ''}</div>` : ''}</div>` : ''}
   ${(X?.mitad || []).length ? `<div class="flash warn small">Se contaron entre semana, revise su diferencia: <b>${X.mitad.map(nom).join(', ')}</b>.</div>` : ''}
   ${K && !f ? '<div class="flash warn small">Falta la cinta semanal: lo que debía quedar puede salir más alto.</div>' : ''}
-  ${hay ? `<section class="panel stack" id="conteosem"><div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Resultado por producto">${bt('f', 'Faltó')}${bt('s', 'Sobró')}${K ? bt('c', 'Cuadra') : ''}</div>${K ? `<div class="row"><span class="muted small">Contado el ${fFecha(K.fecha)}</span>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>` : ''}</div><div>${(T[tab] || []).map(fila).join('') || '<div class="note">Nada en esta lista.</div>'}</div></section>` : ''}
-  ${cintaSemHTML(G)}`;
+  ${hay ? `<section class="panel stack" id="conteosem"><div class="row" style="justify-content:space-between"><div class="seg2" role="group" aria-label="Resultado por producto">${bt('f', 'Faltó')}${bt('s', 'Sobró')}${K ? bt('c', 'Cuadra') : ''}</div>${K ? `<div class="row"><span class="muted small">Contado el ${fFecha(K.fecha)}</span>${X.puede ? '<button class="btn" data-act="ctAbrir">Ver o corregir</button>' : ''}</div>` : ''}</div><div>${(T[tab] || []).map(fila).join('') || '<div class="note">Nada en esta lista.</div>'}</div></section>` : ''}`;
 }
 function ctAbrir() {
   const K = S.sem.cie?.conteo, L = S.sem.lunes, sab = addDays(L, 5);
@@ -2245,16 +2211,13 @@ function vSemana() {
   const L = S.sem.lunes || addDays(lunesDe(hoy()), -7); const fin = addDays(L, 6);
   const rows = S.sem.rows || [];
   const tot = { cEnv: 0, cIni: 0 }; rows.forEach(r => { const c = S.costos[r.producto_id] || 0; tot.cEnv += r.entTodo * c; tot.cIni += r.ini * c; });
-  const f = S.sem.cs?.fila, G = f ? compararCintaSem(f.lectura, S.sem.cierres || [], S.sem.cs.items, S.sem.cs.platos) : [];
-  const cuadro = isOwner() && S.sem.modo === 'cuadro'; const n = rows[0]?.n ?? 0;
+  const cuadro = isOwner() && S.sem.modo === 'cuadro';
   const actual = L === lunesDe(hoy());
   return head(`Semana del ${fFecha(L)} al ${fFecha(fin)}`, 'Cierre semanal', 'Se arma solo con los envíos recibidos y los cierres diarios. El sobrante de un producto cubre el faltante de otro; el neto es lo que realmente falta.',
     `<div class="week-nav"><button class="btn" data-act="semPrev" aria-label="Semana anterior">‹</button><button class="btn" data-act="semNext" aria-label="Semana siguiente" ${actual ? 'disabled' : ''}>›</button></div>`) + `
   <div class="chips">${S.suc.map(s => `<button class="chip" data-act="wsuc" data-v="${s.id}" aria-pressed="${S.sem.suc === s.id}">${h(s.nombre)}</button>`).join('')}</div>
   ${S.sem.cargando ? '<div class="note">Calculando la semana…</div>' : `
-  <div class="row small"><span class="muted">Cierres de la semana:</span>${DAYS.map((d, i) => { const f = addDays(L, i); const c = (S.sem.cierres || []).find(x => x.fecha === f); return c ? `<button class="chip" data-act="verCierre" data-v="${c.id}" title="Ver o corregir">${d} ${new Date(f + 'T12:00:00').getDate()}${c.corregido ? ' · corregido' : ''}${c.foto_cinta ? ' 📷' : ''}</button>` : `<span class="chip" style="opacity:.45">${d} ${new Date(f + 'T12:00:00').getDate()}</span>`; }).join('')}</div>
-  ${n < 7 && !f ? `<div class="banner"><span>${n === 0 ? 'Esta semana todavía no tiene cierres.' : `Semana en curso: hay ${n} de 7 cierres.`}</span></div>` : ''}
-  ${resultadoSemHTML(rows, G)}
+  ${resultadoSemHTML(rows)}
   ${trasSemHTML(S.sem.suc, L)}
   ${semDet('cuadro', isOwner() ? 'Cuadro completo' : 'Todos los productos', isOwner() ? `Costo enviado ${m2(tot.cEnv)} · Inventario inicial ${m2(tot.cIni)}` : '', () => `${isOwner() ? `<div class="seg2" role="group" aria-label="Vista"><button data-act="wmode" data-v="resumen" aria-pressed="${!cuadro}">Vista resumida</button><button data-act="wmode" data-v="cuadro" aria-pressed="${cuadro}">Cuadro completo</button></div>` : ''}${cuadro ? semCuadro(rows) : semResumida(rows)}`)}`}`;
 }
@@ -3906,7 +3869,6 @@ document.addEventListener('click', async ev => {
       case 'csLeer': await csLeer(); return;
       case 'csGuardar': await csGuardar(false); return;
       case 'csQuitar': await csGuardar(true); return;
-      case 'csTodo': S.sem.csTodo = v === '1'; break;
       case 'csRecalc': { const n = await rpc('recalcular_semana', { p_sucursal: S.sem.suc, p_lunes: S.sem.lunes }); toast(n ? `Listo. Quedan ${n} sin receta.` : 'Listo, todo descuenta.'); S.sem.rows = null; cargarOficina(); break; }
       case 'csReceta': { const p = S.sem.cie.pendientes[+v]; S.view = 'recetas'; S.modal = null; window.scrollTo(0, 0); await cargarRecetas(); const clave = clavePlato(p.nombre); let j = S.rec.pl.findIndex(x => x.clave === clave);
         if (j < 0) { S.rec.pl.push({ clave, nombre: p.nombre, n: 0, manual: true, ...deReceta(null) }); j = S.rec.pl.length - 1; } plRender(`[data-pl="add|${j}"]`); return; }

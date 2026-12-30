@@ -564,7 +564,7 @@ input.vt-add{width:100%;padding:0 16px}
 .t-body .ee-op{padding:14px;font-size:17px}
 
 /* Cierre semanal */
-.sem-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+.sem-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.sem-kpis .linkbtn{align-self:flex-start;font-size:14px}
 .sem-fila{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
 .sem-fila:first-child{border-top:0}.sem-fila>div{display:flex;flex-direction:column;gap:2px;min-width:0}.sem-fila .r{text-align:right;white-space:nowrap}
 .sem-fila b{font-size:16px}.sem-fila .muted{font-size:14px}
