@@ -2515,12 +2515,13 @@ async function miAsisGuardar() {
 function rangoAsis() {
   const p = S.asis.periodo; const h0 = hoy();
   if (p === 'hoy') { const d = S.asis.dia || h0; return { desde: d, hasta: addDays(d, 1) }; }
-  if (p === 'emp') { const m = S.asis.mes || h0.slice(0, 7); return { desde: m + '-01', hasta: mesMas(m, 1) + '-01' }; }
-  const desde = p === 'semana' ? lunesDe(h0) : h0.slice(0, 8) + '01';
-  return { desde, hasta: addDays(h0, 1) };
+  if (p === 'rango' || (p === 'emp' && S.asis.rd)) return { desde: S.asis.rd || h0.slice(0, 8) + '01', hasta: addDays(S.asis.rh || h0, 1) };
+  if (p === 'emp' || p === 'mes') { const m = S.asis.mes || h0.slice(0, 7); return { desde: m + '-01', hasta: mesMas(m, 1) + '-01' }; }
+  const desde = S.asis.lun || lunesDe(h0);
+  return { desde, hasta: addDays(desde, 7) };
 }
 const mesMas = (m, n) => { const [a, b] = m.split('-').map(Number), x = a * 12 + b - 1 + n; return `${Math.floor(x / 12)}-${pad2(x % 12 + 1)}`; };
-const claveAsis = () => { const x = rangoAsis(); return `${S.asis.periodo}|${x.desde}|${S.asis.periodo === 'emp' ? S.asis.emp : ''}`; };
+const claveAsis = () => { const x = rangoAsis(); return `${S.asis.periodo}|${x.desde}|${x.hasta}|${S.asis.periodo === 'emp' ? S.asis.emp : ''}`; };
 const deMarca = r => persona(r.personal_id ?? 'u:' + r.user_id);
 async function cargarAsis() {
   const { desde, hasta } = rangoAsis(), clave = claveAsis(), emp = S.asis.periodo === 'emp' ? S.asis.emp : ''; S.asis.cargando = true; S.asis.err = ''; render();
@@ -2528,7 +2529,7 @@ async function cargarAsis() {
     // Una persona puede tener varios registros (uno por sucursal) y marcas hechas desde su usuario de oficina
     const ids = S.personal.filter(p => norm(p.nombre) === emp).map(p => p.id), us = S.perfiles.filter(p => norm(p.nombre) === emp).map(p => p.user_id);
     S.asis.rows = await todasFilas(() => { let c = sb.from('marcas').select('*').gte('en', desde + 'T00:00:00-06:00').lt('en', hasta + 'T00:00:00-06:00'); if (emp) c = us.length ? c.or([ids.length && `personal_id.in.(${ids})`, `user_id.in.(${us})`].filter(Boolean).join(',')) : c.in('personal_id', ids); return c.order('en').order('id'); });
-    const fotos = S.asis.rows.map(r => r.foto).filter(Boolean);
+    const fotos = ['semana', 'mes', 'rango'].includes(S.asis.periodo) ? [] : S.asis.rows.map(r => r.foto).filter(Boolean);
     S.asis.urls = {};
     if (fotos.length) { const { data } = await sb.storage.from('asistencia').createSignedUrls(fotos, 3600); (data || []).forEach(d => { if (d.signedUrl) S.asis.urls[d.path] = d.signedUrl; }); }
   } catch (e) { S.asis.rows = []; S.asis.err = errMsg(e); }
@@ -2550,10 +2551,7 @@ function jornadas(rows) {
 const fotoMini = (r) => r?.foto && S.asis.urls?.[r.foto] ? `<a href="${S.asis.urls[r.foto]}" target="_blank" rel="noopener"><img class="asis-mini" src="${S.asis.urls[r.foto]}" alt="Foto"></a>` : '';
 const persona = id => /^u:/.test(id) ? { nombre: S.perfiles.find(p => p.user_id === id.slice(2))?.nombre || 'Oficina', sucursal_id: null, puesto: 'Oficina' } : S.personal.find(p => p.id === id) || { nombre: 'Empleado ' + id };
 const fmtHoras = x => { const hh = Math.floor(x), mm = Math.round((x - hh) * 60); return `${hh} h ${pad2(mm)} min`; };
-// Dónde marcó; si no es su sucursal, dice de cuál es. Quien firma en varias tiene un registro en cada una.
 const sucMarca = id => id ? sucNombre(id) : 'Central';
-const dondeMarco = r => { const p = persona(r.personal_id ?? 'u:' + r.user_id); const suya = !p.sucursal_id || p.sucursal_id === r.sucursal_id || S.personal.some(x => x.activo && x.nombre === p.nombre && x.sucursal_id === r.sucursal_id);
-  return h(r.sucursal_id ? sucNombre(r.sucursal_id) : 'Central') + (suya ? '' : `<br><span class="muted small">Es de ${h(sucNombre(p.sucursal_id))}</span>`); };
 // Resumen del día: una fila por persona (quien firma en varias sucursales sale una vez), también quien no marcó
 function resumenDia(js, dia) {
   const T = {}; js.forEach(j => { const p = persona(j.personal_id), o = T[norm(p.nombre)] ||= { nombre: p.nombre, sucs: new Set(), pares: [] }; j.pares.forEach(x => { o.pares.push(x); [x.e, x.s].forEach(m => m && o.sucs.add(sucMarca(m.sucursal_id))); }); });
@@ -2583,7 +2581,7 @@ function asisEmpHTML() {
   return `<section class="panel asis-tabla" id="asisemp"><div class="panel-h"><h2>${h(nom)}</h2><button class="linkbtn" data-act="asEmp" data-v="">Ver otro empleado</button></div>
    <p class="muted">${D.length} ${D.length === 1 ? 'día' : 'días'} · ${fmtHoras(sum(D.map(o => o.x.horas)))}${sin ? ` · ${sin} sin salida` : ''}${antes ? ` · ${antes} ${antes === 1 ? 'salida' : 'salidas'} antes` : ''}</p>
    <div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
-   ${D.map(({ d, x }) => `<tr><td><b>${fFecha(d)}</b>${turnos(x, d === hoy())}</td>${celdasDia(x, d === hoy())}</tr>`).join('') || '<tr><td colspan="5" class="muted">Sin marcas ese mes.</td></tr>'}
+   ${D.map(({ d, x }) => `<tr><td><b>${fFecha(d)}</b>${turnos(x, d === hoy())}</td>${celdasDia(x, d === hoy())}</tr>`).join('') || '<tr><td colspan="5" class="muted">Sin marcas en esas fechas.</td></tr>'}
    </tbody></table></div></section>`;
 }
 function resumenDiaHTML(js, dia) {
@@ -2595,31 +2593,32 @@ function resumenDiaHTML(js, dia) {
    ${F.length || no.length ? '' : '<tr><td colspan="5" class="muted">Sin marcas ese día.</td></tr>'}
    </tbody></table></div></section>`;
 }
+// Semana: un cuadro de lunes a domingo. Mes: totales por persona, con los días en que faltó la salida
+function asisPersonas(js) {
+  const G = {};
+  [...new Set(js.map(j => j.dia))].forEach(d => resumenDia(js.filter(j => j.dia === d), d).F.forEach(x => { const o = G[norm(x.nombre)] ||= { nombre: x.nombre, sucs: new Set(), dias: {}, sin: [], horas: 0 }; x.sucs.forEach(s => o.sucs.add(s)); o.dias[d] = x; o.horas += x.horas; if (x.pares.some((p, i) => !p.s && !(d === hoy() && i === x.pares.length - 1))) o.sin.push(d); }));
+  return Object.values(G).map(o => ({ ...o, sucs: [...o.sucs], sin: o.sin.sort() })).sort((a, b) => a.sucs[0].localeCompare(b.sucs[0]) || a.nombre.localeCompare(b.nombre));
+}
+function asisPeriodoHTML(js) {
+  const L = asisPersonas(js), { desde, hasta } = rangoAsis(), n = Math.round((Date.parse(hasta) - Date.parse(desde)) / 864e5), sem = S.asis.periodo !== 'mes' && n <= 7, D = Array.from({ length: Math.min(n, 7) }, (_, i) => addDays(desde, i)), fin = addDays(hasta, -1);
+  const no = resumenDia([], fin < hoy() ? fin : hoy()).no;
+  const dia = (x, d) => !x ? `<td class="asis-d muted">${d > hoy() ? '' : '—'}</td>` : `<td class="asis-d">${x.ent ? fHora(x.ent.en) : '<span class="neg">Sin entrada</span>'}<br>${x.sal ? `<span${x.sal.anticipada ? ' class="neg"' : ''}>${fHora(x.sal.en)}</span>` : d === hoy() ? '<span class="muted">Trabajando</span>' : '<span class="neg">Sin salida</span>'}</td>`;
+  const quien = o => `<td>${asEmpBtn(o.nombre)}<br><span class="muted small">${o.sucs.map(h).join(', ')}</span></td>`, hrs = o => `<td class="r">${o.horas ? fmtHoras(o.horas) : '—'}</td>`;
+  return `<section class="panel" id="asisper"><div class="tbl-wrap"><table class="asis-cuadro"><thead><tr><th>Empleado</th>${sem ? D.map(d => `<th class="asis-d">${fFecha(d).replace(/ [a-z]+$/, '')}</th>`).join('') : '<th class="r">Días</th><th>Sin salida</th>'}<th class="r">Horas</th></tr></thead><tbody>
+   ${L.map(o => `<tr>${quien(o)}${sem ? D.map(d => dia(o.dias[d], d)).join('') : `<td class="r">${Object.keys(o.dias).length}</td><td class="neg">${o.sin.map(fFecha).map(x => S.asis.periodo === 'mes' ? x.replace(/ [a-z]+$/, '') : x).join(', ')}</td>`}${hrs(o)}</tr>`).join('') || `<tr><td colspan="${sem ? D.length + 2 : 4}" class="muted">Sin marcas.</td></tr>`}
+   </tbody></table></div>${no.length ? `<p class="muted small"><b>No marcaron:</b> ${no.map(x => h(x.nombre)).join(', ')}</p>` : ''}</section>`;
+}
 function vAsistencia() {
-  const porEmp = S.asis.periodo === 'emp', lista = porEmp && !S.asis.emp, mesA = S.asis.mes || hoy().slice(0, 7);
+  const porEmp = S.asis.periodo === 'emp', lista = porEmp && !S.asis.emp, mesA = rangoAsis().desde.slice(0, 7), finA = addDays(rangoAsis().hasta, -1);
+  const fechas = `<input type="date" class="fecha-in" id="asrd" value="${rangoAsis().desde}" max="${hoy()}" aria-label="Desde"><span class="muted">al</span><input type="date" class="fecha-in" id="asrh" value="${finA > hoy() ? hoy() : finA}" max="${hoy()}" aria-label="Hasta">`;
   if (!S.asis.rows && !S.asis.cargando && !lista) cargarAsis();
   const rows = (S.asis.rows || []).filter(r => S.asis.suc === 'todas' || S.asis.suc === 'central' ? S.asis.suc === 'todas' || !r.sucursal_id || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === null : r.sucursal_id === S.asis.suc || persona(r.personal_id ?? 'u:' + r.user_id).sucursal_id === S.asis.suc);
-  const js = jornadas(rows); const hoyJ = jornadas((S.asis.rows || [])).filter(j => j.dia === hoy());
-  const ahora = hoyJ.filter(j => j.abierta);
-  const resumen = {}; js.forEach(j => { const o = resumen[j.personal_id] ||= { dias: new Set(), horas: 0, incompletas: 0 }; o.dias.add(j.dia); o.horas += j.horas; if (j.incompleta) o.incompletas++; });
-  const per = { hoy: 'Por día', semana: 'Esta semana', mes: 'Este mes', emp: 'Por empleado' }, porDia = S.asis.periodo === 'hoy', dia = S.asis.dia || hoy();
+  const js = jornadas(rows);
+  const per = { hoy: 'Por día', semana: 'Semana', mes: 'Mes', rango: 'Fechas', emp: 'Por empleado' }, lunA = S.asis.lun || lunesDe(hoy()), porDia = S.asis.periodo === 'hoy', dia = S.asis.dia || hoy();
   return head(fechaLarga(), 'Asistencia', 'Entradas y salidas que el personal marca con su código y una foto.') + `
-  <div class="row" style="justify-content:space-between"><div class="seg2">${Object.entries(per).map(([k, l]) => `<button data-act="asPer" data-v="${k}" aria-pressed="${S.asis.periodo === k}">${l}</button>`).join('')}</div>${porDia ? `<div class="week-nav"><button class="btn" data-act="asDia" data-v="${addDays(dia, -1)}" aria-label="Día anterior">‹</button><input type="date" class="fecha-in" id="asdia" value="${dia}" max="${hoy()}" aria-label="Día"><button class="btn" data-act="asDia" data-v="${addDays(dia, 1)}" aria-label="Día siguiente" ${dia >= hoy() ? 'disabled' : ''}>›</button></div>` : porEmp && !lista ? `<div class="week-nav"><button class="btn" data-act="asMes" data-v="${mesMas(mesA, -1)}" aria-label="Mes anterior">‹</button><b>${MESES[+mesA.slice(5) - 1]} ${mesA.slice(0, 4)}</b><button class="btn" data-act="asMes" data-v="${mesMas(mesA, 1)}" aria-label="Mes siguiente" ${mesA >= hoy().slice(0, 7) ? 'disabled' : ''}>›</button></div>` : ''}
+  <div class="row" style="justify-content:space-between"><div class="seg2">${Object.entries(per).map(([k, l]) => `<button data-act="asPer" data-v="${k}" aria-pressed="${S.asis.periodo === k}">${l}</button>`).join('')}</div>${porDia ? `<div class="week-nav"><button class="btn" data-act="asDia" data-v="${addDays(dia, -1)}" aria-label="Día anterior">‹</button><input type="date" class="fecha-in" id="asdia" value="${dia}" max="${hoy()}" aria-label="Día"><button class="btn" data-act="asDia" data-v="${addDays(dia, 1)}" aria-label="Día siguiente" ${dia >= hoy() ? 'disabled' : ''}>›</button></div>` : S.asis.periodo === 'semana' ? `<div class="week-nav"><button class="btn" data-act="asSem" data-v="${addDays(lunA, -7)}" aria-label="Semana anterior">‹</button><b>${fFecha(lunA)} al ${fFecha(addDays(lunA, 6))}</b><button class="btn" data-act="asSem" data-v="${addDays(lunA, 7)}" aria-label="Semana siguiente" ${lunA >= lunesDe(hoy()) ? 'disabled' : ''}>›</button></div>` : S.asis.periodo === 'rango' ? `<div class="week-nav asis-fechas">${fechas}</div>` : !lista ? `<div class="week-nav asis-fechas"><button class="btn" data-act="asMes" data-v="${mesMas(mesA, -1)}" aria-label="Mes anterior">‹</button>${porEmp ? fechas : `<b>${MESES[+mesA.slice(5) - 1]} ${mesA.slice(0, 4)}</b>`}<button class="btn" data-act="asMes" data-v="${mesMas(mesA, 1)}" aria-label="Mes siguiente" ${mesA >= hoy().slice(0, 7) ? 'disabled' : ''}>›</button></div>` : ''}
    <div class="chips"${porEmp && !lista ? ' hidden' : ''}><button class="chip" data-act="asSuc" data-v="todas" aria-pressed="${S.asis.suc === 'todas'}">Todas</button>${S.suc.map(s => `<button class="chip" data-act="asSuc" data-v="${s.id}" aria-pressed="${S.asis.suc === s.id}">${h(s.nombre)}</button>`).join('')}<button class="chip" data-act="asSuc" data-v="central" aria-pressed="${S.asis.suc === 'central'}">Central</button></div></div>
-  ${lista ? asisEmpHTML() : S.asis.cargando ? CARGA('Cargando…', true) : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : porEmp ? asisEmpHTML() : porDia ? resumenDiaHTML(js, dia) : `
-  <section class="panel"><div class="panel-h"><h2>Trabajando ahora</h2><span class="muted">${ahora.length} persona(s)</span></div>
-   <div class="desp-items">${ahora.map(j => { const ult = j.abierta; return `<span class="chip">${fotoMini(ult)} <b>${h(persona(j.personal_id).nombre)}</b> · ${h(sucMarca(j.sucursal_id))} · desde ${fHora(ult.en)}</span>`; }).join('') || '<span class="muted">Nadie ha marcado entrada hoy, o todos ya marcaron salida.</span>'}</div></section>
-  ${(() => { const ant = rows.filter(r => r.anticipada); return ant.length ? `<section class="panel"><div class="panel-h"><h2 style="color:var(--terra)">Salidas antes de las 5:00 pm</h2><span class="muted">${ant.length}</span></div>
-   <div class="tbl-wrap"><table><tbody>${ant.slice().reverse().map(r => `<tr><td>${fotoMini(r)}</td><td><b>${h(persona(r.personal_id ?? 'u:' + r.user_id).nombre)}</b><br><span class="muted small">${h(sucMarca(r.sucursal_id))}</span></td><td class="neg">${fCuando(r.en)}</td><td>${h(r.motivo || '')}</td></tr>`).join('')}</tbody></table></div></section>` : ''; })()}
-  <section class="panel"><div class="panel-h"><h2>Resumen · ${per[S.asis.periodo].toLowerCase()}</h2></div><div class="tbl-wrap"><table><thead><tr><th>Empleado</th><th>Sucursal</th><th class="r">Días laborados</th><th class="r">Horas</th><th class="r">Sin salida</th></tr></thead><tbody>
-   ${Object.entries(resumen).map(([pid, o]) => { const p = persona(/^u:/.test(pid) ? pid : +pid); return `<tr><td>${asEmpBtn(p.nombre)}${p.puesto ? `<br><span class="muted small">${h(p.puesto)}</span>` : ''}</td><td>${h(p.sucursal_id ? sucNombre(p.sucursal_id) : 'Central')}</td><td class="r">${o.dias.size}</td><td class="r">${fmtHoras(o.horas)}</td><td class="r ${o.incompletas ? 'neg' : ''}">${o.incompletas || '<span class="muted">0</span>'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="muted">Sin marcas en este período.</td></tr>'}
-  </tbody></table></div></section>
-  <section class="panel"><div class="panel-h"><h2>Marcas</h2>${DEMO ? '' : '<span class="muted small">Toque una foto para verla grande</span>'}</div><div class="tbl-wrap"><table><thead><tr><th>Día</th><th>Empleado</th><th>Sucursal</th><th>Entrada</th><th>Salida</th><th class="r">Horas</th></tr></thead><tbody>
-   ${js.map(j => j.pares.map((p, i) => `<tr><td>${i === 0 ? fFecha(j.dia) : ''}</td><td>${i === 0 ? '<b>' + h(persona(j.personal_id).nombre) + '</b>' : ''}</td><td>${dondeMarco(p.e || p.s)}${p.e && p.s && p.e.sucursal_id !== p.s.sucursal_id ? `<br><span class="muted small">Salida en ${h(sucMarca(p.s.sucursal_id))}</span>` : ''}</td>
-     <td>${p.e ? `<div class="asis-cel">${fotoMini(p.e)}<span>${fHora(p.e.en)}</span></div>` : '<span class="neg">Sin entrada</span>'}</td>
-     <td>${p.s ? `<div class="asis-cel">${fotoMini(p.s)}<span${p.s.anticipada ? ' class="neg"' : ''}>${fHora(p.s.en)}${p.s.anticipada ? `<br><span class="pill bad">Salió antes</span> <span class="small">${h(p.s.motivo || '')}</span>` : ''}</span></div>` : (j.dia === hoy() ? '<span class="pill warn">Trabajando</span>' : '<span class="neg">Sin salida</span>')}</td>
-     <td class="r">${p.e && p.s ? fmtHoras((new Date(p.s.en) - new Date(p.e.en)) / 3600000) : '—'}</td></tr>`).join('')).join('') || '<tr><td colspan="6" class="muted">Sin marcas en este período.</td></tr>'}
-  </tbody></table></div></section>`}`;
+  ${lista ? asisEmpHTML() : S.asis.cargando ? CARGA('Cargando…', true) : S.asis.err ? `<div class="err">No se pudo cargar: ${h(S.asis.err)}. ¿Ya corrió el SQL 12?</div>` : porEmp ? asisEmpHTML() : porDia ? resumenDiaHTML(js, dia) : asisPeriodoHTML(js)}`;
 }
 
 /* =================== METAS DE VENTA (solo la dueña, SQL 45) =================== */
@@ -3921,9 +3920,10 @@ document.addEventListener('click', async ev => {
         if (x.motivoTipo === 'Otro' && !det) { x.err = 'Escriba el motivo.'; break; }
         x.motivo = x.motivoTipo === 'Otro' ? det : x.motivoTipo + (det ? ': ' + det : ''); x.err = ''; x.paso = 'foto'; break; }
       case 'asGuardar': await asGuardar(); return;
-      case 'asPer': S.asis.periodo = v; S.asis.dia = S.asis.emp = S.asis.mes = null; S.asis.buscar = ''; S.asis.rows = null; break;
-      case 'asEmp': S.asis.mes = v && S.asis.periodo === 'hoy' && S.asis.dia ? S.asis.dia.slice(0, 7) : null; S.asis.periodo = 'emp'; S.asis.emp = v || null; S.asis.buscar = ''; S.asis.rows = null; window.scrollTo(0, 0); break;
-      case 'asMes': if (v > hoy().slice(0, 7)) return; S.asis.mes = v; S.asis.rows = null; break;
+      case 'asPer': S.asis.periodo = v; S.asis.dia = S.asis.emp = S.asis.mes = S.asis.lun = S.asis.rd = S.asis.rh = null; S.asis.buscar = ''; S.asis.rows = null; break;
+      case 'asSem': if (v > lunesDe(hoy())) return; S.asis.lun = v; S.asis.rows = null; break;
+      case 'asEmp': S.asis.mes = v && S.asis.periodo !== 'emp' ? rangoAsis().desde.slice(0, 7) : null; if (!v || S.asis.periodo !== 'rango') S.asis.rd = S.asis.rh = null; else { const x = rangoAsis(); S.asis.rd = x.desde; S.asis.rh = addDays(x.hasta, -1); } S.asis.periodo = 'emp'; S.asis.emp = v || null; S.asis.buscar = ''; S.asis.rows = null; window.scrollTo(0, 0); break;
+      case 'asMes': if (v > hoy().slice(0, 7)) return; S.asis.mes = v; S.asis.rd = S.asis.rh = null; S.asis.rows = null; break;
       case 'asDia': if (v > hoy()) return; S.asis.dia = v; S.asis.rows = null; break;
       case 'metDias': S.met.dias = +v; S.met.data = null; S.met.err = ''; break;
       case 'asSuc': S.asis.suc = v; break;
@@ -4099,7 +4099,10 @@ document.addEventListener('input', ev => {
     else if (t === 'cc') { S.modal.buscar = v; renderModal(); } if (t !== 'cc') render();
     const el = $(id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } } return;
   }
-  if (ev.target.id === 'asdia') { const d = ev.target.value; if (esFecha(d) && d >= '2020-01-01' && d <= hoy()) { S.asis.dia = d; S.asis.rows = null; render(); } return; }
+  if (['asdia', 'asrd', 'asrh'].includes(ev.target.id)) { // espera a que termine de escribir la fecha
+    const id = ev.target.id; clearTimeout(asGuardar.f); asGuardar.f = setTimeout(() => { const el = $(id), d = el?.value; if (S.view !== 'asistencia' || !esFecha(d) || d < '2020-01-01' || d > hoy()) return;
+      if (id === 'asdia') S.asis.dia = d; else { const x = rangoAsis(), fin = addDays(x.hasta, -1), a = id === 'asrd' ? d : x.desde, b = id === 'asrh' ? d : fin > hoy() ? hoy() : fin; S.asis.rd = id === 'asrh' && a > b ? b : a; S.asis.rh = id === 'asrd' && a > b ? a : b; }
+      S.asis.rows = null; render(); }, 600); return; }
   if (ev.target.id === 'ccmotivo') { S.modal.motivo = ev.target.value; return; }
   if (ev.target.id === 'facmotivo') { S.modal.motivo = ev.target.value; if (/duplic/i.test(ev.target.value) && S.modal.ing?.length && !S.modal.quitarTocado) { S.modal.quitar = true; renderModal(); } return; }
   if (ev.target.id === 'facquitar') { S.modal.quitar = ev.target.checked; S.modal.quitarTocado = true; return; }
